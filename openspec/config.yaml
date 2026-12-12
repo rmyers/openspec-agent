@@ -1,0 +1,33 @@
+schema: spec-driven
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+context: |
+  This project is an agent that polls a git repo for labeled issues and executes OpenSpec changes via the pi.dev SDK.
+  All changes must be resume-safe: commit each step and push as needed so another agent can pick up where it left off.
+  Session state lives in .pi/sessions/ (per issue) and must never be committed.
+  TypeScript strict mode is required; no implicit any.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+rules:
+  proposal:
+    - Keep proposals under 500 words
+    - Always state what is out of scope
+    - Reference the issue number and branch name
+  tasks:
+    - Break tasks into chunks of max 2 hours
+    - Each task must be commit-ready and pushable
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+operations:
+  apply:
+    guidance:
+      - Commit each step before pushing
+      - Keep the branch resuable for resume
+  archive:
+    guidance:
+      - Summarize the archive outcome before finishing
