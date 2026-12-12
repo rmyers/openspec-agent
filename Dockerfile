@@ -1,6 +1,16 @@
 FROM node:24-alpine
 
+ARG PACKAGES="git gh"
+
 WORKDIR /app
+
+# Install system packages (git, gh, and any additional packages via build arg)
+RUN apk add --no-cache $PACKAGES
+
+# Install GitHub CLI (not in Alpine default repos)
+RUN apk add --no-cache --repository http://dl-cdn.alpinelinux.org/alpine/edge/community gh || \
+    (wget -qO - https://packages.cli.github.com/cli/github-cli.asc | apk --no-cache add --allow-untrusted - && \
+     apk add --no-cache gh)
 
 # Copy package files
 COPY package*.json ./

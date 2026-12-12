@@ -22,7 +22,7 @@ services:
 
   proxy:
     build:
-      context: ./proxy-go
+      context: ./proxy
       dockerfile: Dockerfile
     container_name: openspec-proxy
     environment:

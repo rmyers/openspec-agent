@@ -19,6 +19,7 @@ Agent that polls a configured git repo for labeled issues and executes OpenSpec 
 
 ## Conventions
 
+- Whenever you are asked to change the code or propose a change, start a new branch (this applies to work on this repo)
 - TypeScript strict mode, no implicit any
 - Minimal dependencies; prefer stdlib
 - Commit message style: conventional commits

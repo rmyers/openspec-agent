@@ -61,3 +61,13 @@ repos:
         args: ['--maxkb=1000']
       - id: check-json
       - id: check-toml
+
+  # Update README with make commands
+  - repo: local
+    hooks:
+      - id: update-readme-commands
+        name: update README commands
+        entry: ./scripts/update-readme.sh
+        language: system
+        files: ^Makefile$
+        pass_filenames: false

@@ -26,6 +26,7 @@ rules:
 operations:
   apply:
     guidance:
+      - Mark tasks as done when finishing a step
       - Commit each step before pushing
       - Keep the branch resuable for resume
   archive:

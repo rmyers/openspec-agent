@@ -38,10 +38,13 @@ Create a `.env` file with the following variables:
 REPO_URL=https://github.com/your-org/your-repo
 MAINTAINERS=user1,user2,user3
 POLL_INTERVAL=60000
-LLM_API_KEY=your-api-key
+PROXY_URL=http://proxy:8080
 LLM_API_URL=https://api.anthropic.com
+LLM_API_KEY=your-llm-api-key
 GITHUB_TOKEN=your-github-token
 ```
+
+See [docs/usage.md](docs/usage.md) for detailed configuration and GitHub setup instructions.
 
 ### Running with Docker Compose
 
@@ -80,19 +83,7 @@ When a PR has the `agent:archive` label:
 
 ## Development
 
-### Available Commands
-
-```bash
-make help          # Show all available commands
-make install       # Install dependencies
-make build         # Compile TypeScript
-make lint          # Lint source files
-make typecheck     # Type-check TypeScript
-make test          # Run tests with node:test
-make test-watch    # Run tests in watch mode
-make check         # Run all checks (lint, typecheck, test)
-make all           # Clean install, build, and run all checks
-```
+We use openspec to build manage changes to the project. [View Specs](./openspec/specs/)
 
 ### Project Structure
 
@@ -101,15 +92,17 @@ openspec-agent/
 ├── src/                 # TypeScript source
 │   ├── agent.ts        # Main agent implementation
 │   ├── config.ts       # Configuration types
+│   ├── config-loader.ts # Environment variable loader
+│   ├── index.ts        # Entry point
 │   └── test/           # Test files
-├── proxy-go/           # Go proxy service for credential injection
+├── proxy/              # Go proxy service for credential injection
 │   ├── main.go         # Proxy server implementation
 │   ├── go.mod          # Go module definition
 │   └── Dockerfile      # Multi-stage build for minimal image
 ├── openspec/           # OpenSpec runtime state
 │   ├── changes/        # Active changes
 │   └── specs/          # Project specifications
-├── docs/               # Architecture documentation
+├── docs/               # Documentation (usage, architecture)
 ├── Dockerfile          # Agent container
 └── docker-compose.yml  # Service orchestration
 ```
@@ -140,9 +133,38 @@ Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 
 ## Documentation
 
+- [Usage Guide](docs/usage.md) - Setup, configuration, GitHub access, and troubleshooting
 - [Architecture](docs/architecture.md) - Detailed system architecture and design decisions
+- [Specifications](openspec/specs/README.md) - System capabilities and requirements index
 - [AGENTS.md](AGENTS.md) - Project instructions and conventions
+
+Serve documentation locally with `npm run docs`.
 
 ## License
 
 ISC
+
+### Available Commands
+
+<!-- AUTO-GENERATED: START make help-md -->
+| Command | Description |
+|---------|-------------|
+| `make help` | Show this help message |
+| `make help-md` | Generate markdown help for README |
+| `make install` | Install dependencies |
+| `make setup` | Install dependencies and build the project |
+| `make build` | Compile TypeScript |
+| `make lint` | Lint source files |
+| `make typecheck` | Type-check TypeScript |
+| `make test` | Run tests with node:test |
+| `make test-watch` | Run tests in watch mode |
+| `make start` | Start the agent |
+| `make dev` | Run TypeScript in watch mode |
+| `make docs` | Serve documentation locally with docsify |
+| `make proxy-build` | Build Go proxy binary |
+| `make proxy-test` | Run Go proxy tests |
+| `make proxy-clean` | Remove Go proxy build artifacts |
+| `make clean` | Remove build artifacts and dependencies |
+| `make check` | Run all checks (lint, typecheck, tests) |
+| `make all` | Clean install, build, and run all checks |
+<!-- AUTO-GENERATED: END make help-md -->

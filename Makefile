@@ -3,9 +3,20 @@ help: ## Show this help message
 	@echo "Available commands:"
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
 
+.PHONY: help-md
+help-md: ## Generate markdown help for README
+	@echo "| Command | Description |"
+	@echo "|---------|-------------|"
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "| `make %s` | %s |\n", $$1, $$2}'
+
 .PHONY: install
 install: ## Install dependencies
 	npm install
+
+.PHONY: setup
+setup: ## Install dependencies and build the project
+	npm install
+	npm run build
 
 .PHONY: build
 build: ## Compile TypeScript
@@ -34,6 +45,10 @@ start: ## Start the agent
 .PHONY: dev
 dev: ## Run TypeScript in watch mode
 	npm run dev
+
+.PHONY: docs
+docs: ## Serve documentation locally with docsify
+	npm run docs -- --port 3000
 
 .PHONY: proxy-build
 proxy-build: ## Build Go proxy binary

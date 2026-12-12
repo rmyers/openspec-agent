@@ -1,4 +1,15 @@
-// Entry point for the openspec-agent
-// Will be reimplemented with Pi SDK integration
+import { loadConfigFromEnv } from "./config-loader.js";
+import { createAgent } from "./agent.js";
 
-console.log("openspec-agent: TODO - implement with Pi SDK");
+async function main() {
+  try {
+    const config = loadConfigFromEnv(process.env);
+    const agent = createAgent(config);
+    await agent.run();
+  } catch (error) {
+    console.error("Failed to start agent:", error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+}
+
+main();
