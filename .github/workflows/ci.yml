@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+
+jobs:
+  check-archived:
+    name: Check if spec is archived
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check if spec is archived
+        run: |
+          # Check if there's an agent:archive label on the PR
+          if echo "${{ github.event.pull_request.labels.*.name }}" | grep -q "agent:archive"; then
+            echo "PR has agent:archive label, checking if spec is archived..."
+
+            # Check if openspec/changes has any active changes
+            if [ -d "openspec/changes" ] && [ "$(ls -A openspec/changes 2>/dev/null | grep -v archive | grep -v .gitkeep)" ]; then
+              echo "ERROR: Spec is not archived. Please archive the spec before merging."
+              echo "Active changes found in openspec/changes:"
+              ls -la openspec/changes | grep -v archive | grep -v .gitkeep
+              exit 1
+            else
+              echo "✓ Spec is archived"
+            fi
+          else
+            echo "No agent:archive label, skipping archive check"
+          fi
+        shell: bash
+
+  test:
+    name: Run tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run typecheck
+        run: npm run typecheck
+
+      - name: Run lint
+        run: npm run lint
+
+      - name: Run tests
+        run: npm test
+        env:
+          REPO_URL: ${{ secrets.REPO_URL }}
+          MAINTAINERS: ${{ secrets.MAINTAINERS }}
+          PROXY_URL: http://proxy:8080

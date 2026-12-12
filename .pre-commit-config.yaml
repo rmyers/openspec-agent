@@ -1,0 +1,63 @@
+# Pre-commit hooks for openspec-agent
+# Install: pip install pre-commit && pre-commit install
+
+repos:
+  # TypeScript/JavaScript linting and type checking
+  - repo: local
+    hooks:
+      - id: eslint
+        name: eslint
+        entry: npm run lint
+        language: system
+        files: \.(ts|tsx|js|jsx)$
+        pass_filenames: false
+
+      - id: typecheck
+        name: typecheck
+        entry: npm run typecheck
+        language: system
+        files: \.(ts|tsx)$
+        pass_filenames: false
+
+  # Go proxy linting and testing
+  - repo: local
+    hooks:
+      - id: go-fmt
+        name: go fmt
+        entry: sh -c 'cd proxy && go fmt ./...'
+        language: system
+        files: \.go$
+        pass_filenames: false
+
+      - id: go-vet
+        name: go vet
+        entry: sh -c 'cd proxy && go vet ./...'
+        language: system
+        files: \.go$
+        pass_filenames: false
+
+      - id: go-build
+        name: go build
+        entry: sh -c 'cd proxy && go build -o /dev/null .'
+        language: system
+        files: \.go$
+        pass_filenames: false
+
+      - id: go-test
+        name: go test
+        entry: sh -c 'cd proxy && go test -v ./...'
+        language: system
+        files: \.go$
+        pass_filenames: false
+
+  # General file checks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.5.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+        args: ['--maxkb=1000']
+      - id: check-json
+      - id: check-toml

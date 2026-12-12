@@ -1,0 +1,42 @@
+version: '3.8'
+
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: openspec-agent
+    environment:
+      - REPO_URL=${REPO_URL}
+      - MAINTAINERS=${MAINTAINERS}
+      - POLL_INTERVAL=${POLL_INTERVAL:-60000}
+      - PROXY_URL=http://proxy:8080
+    volumes:
+      - pi-sessions:/app/.pi/sessions
+      - ./repo:/app/repo
+    depends_on:
+      - proxy
+    networks:
+      - openspec-network
+    restart: unless-stopped
+
+  proxy:
+    build:
+      context: ./proxy-go
+      dockerfile: Dockerfile
+    container_name: openspec-proxy
+    environment:
+      - PROXY_PORT=8080
+      - LLM_API_KEY=${LLM_API_KEY}
+      - LLM_API_URL=${LLM_API_URL}
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+    networks:
+      - openspec-network
+    restart: unless-stopped
+
+volumes:
+  pi-sessions:
+
+networks:
+  openspec-network:
+    driver: bridge

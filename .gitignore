@@ -29,3 +29,14 @@ openspec/cache/
 # OS
 .DS_Store
 Thumbs.db
+
+# Environment variables (not committed)
+.env
+.env.local
+
+# Test artifacts
+coverage/
+*.test-results.json
+
+# Go proxy binary
+proxy/proxy

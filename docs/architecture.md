@@ -1,0 +1,242 @@
+# OpenSpec Agent Architecture
+
+This document describes the architecture of the OpenSpec Agent, which polls GitHub for labeled issues and executes OpenSpec changes via the Pi.dev SDK.
+
+## Overview
+
+The agent operates as a state machine that processes GitHub issues through three main phases:
+1. **Propose**: Create a proposal and gather maintainer feedback
+2. **Apply**: Implement the proposed changes with per-task commits
+3. **Archive**: Merge the PR and archive the spec
+
+## Architecture Diagram
+
+```
++===========================================================================+
+|                          DOCKER HOST                                       |
+|                                                                           |
+|  +---------------------------+     +----------------------------------+   |
+|  |   openspec-agent          |     |   Go proxy service               |   |
+|  |   container               |     |   (single binary, ~10MB)         |   |
+|  |                           |     |                                  |   |
+|  |  +---------------------+  |     |  +------------------------------+|   |
+|  |  | Agent poll loop     |--+-----+-->| Request logging             ||   |
+|  |  +---------------------+  |     |  | Custom user agent:           ||   |
+|  |                           |     |  | openspec-agent-proxy/1.0     ||   |
+|  |  +---------------------+  |     |  +------------------------------+|   |
+|  |  | Pi SDK sessions     |--+-----+-->| LLM API token injection     ||   |
+|  |  | .pi/sessions/       |  |     |  | /v1/* -> Anthropic/OpenAI    ||   |
+|  |  +---------------------+  |     |  +------------------------------+|   |
+|  |                           |     |                                  |   |
+|  |  +---------------------+  |     |  +------------------------------+|   |
+|  |  | gh CLI (issues/PRs) |--+-----+-->| GitHub token injection      ||   |
+|  |  +---------------------+  |     |  | /git/* -> GitHub API         ||   |
+|  |                           |     |  +------------------------------+|   |
+|  +---------------------------+     +----------------------------------+   |
+|           |                                  |                             |
+|           v                                  v                             |
+|     [GitHub API]                      [LLM Provider APIs]                  |
+|     [Git Remote]                      [Anthropic/OpenAI/etc]               |
++===========================================================================+
+```
+
+## Workflow State Machine
+
+```
+  HUMAN                    AGENT                         STATE TRACKING
+  =====                    =====                         ==============
+
+  [Create Issue]
+   + label: agent:propose
+         |
+         v
+  +------------------+    Polls GitHub, checks maintainer
+  | DISCOVER ISSUE   |--------------------------> Branch: issue-XXX
+  +------------------+                          Session: .pi/sessions/XXX
+         |                                      Push branch to origin
+         v
+  +------------------+    Pi SDK: openspec propose
+  | RUN PROPOSAL     |    Comment with proposal + tasks
+  +------------------+    Commit: agent-status: proposed
+         |                Push branch
+         v
+  +------------------+    Watch for maintainer comments
+  | WAIT FEEDBACK    |<--- Rerun proposal on feedback
+  +------------------+
+         |
+         v
+  [Review proposal]
+  [Change label to agent:apply]
+         |
+         v
+  +------------------+    Create Draft PR from branch
+  | CREATE DRAFT PR  |--------------------------> PR opened
+  +------------------+                          Commit: agent-status: pr-created
+         |                Push branch
+         v
+  +------------------+    Pi SDK: /openspec-apply-change
+  | APPLY CHANGES    |    Commit each task + push
+  +------------------+    Commit: agent-status: applied-task-N
+         |
+         v
+  +------------------+    All tasks done? Mark PR ready
+  | MARK PR READY    |--------------------------> PR: ready for review
+  +------------------+                          Commit: agent-status: pr-ready
+         |
+         v
+  +------------------+    Watch for maintainer comments
+  | REVIEW LOOP      |<--- Rerun apply on feedback
+  +------------------+
+         |
+         v
+  [Change label to agent:archive]
+         |
+         v
+  +------------------+    Pi SDK: /openspec-archive-change
+  | ARCHIVE          |    Merge PR, archive spec
+  +------------------+                          Commit: agent-status: archived
+         |                CI check: spec archived?
+         v                Fail merge if not
+  [PR Merged]
+         |
+         v
+  +------------------+    Delete branch + session
+  | CLEANUP          |
+  +------------------+
+```
+
+## Key Design Decisions
+
+### 1. Pi.dev SDK Integration
+
+The agent uses the Pi.dev SDK (`@earendil-works/pi-coding-agent`) instead of shelling out to CLI tools. This provides:
+- Typed TypeScript API with proper error handling
+- Built-in session persistence in `.pi/sessions/`
+- Better control over tools, models, and extensions
+- Streaming and event subscription for progress tracking
+
+### 2. State Tracking via Git Commits
+
+Workflow state is tracked using `agent-status:` tags in git commit messages:
+- `agent-status: proposed` - Proposal created and commented
+- `agent-status: pr-created` - Draft PR opened
+- `agent-status: applied-task-N` - Task N completed during apply
+- `agent-status: pr-ready` - All tasks done, PR marked ready
+- `agent-status: archived` - Spec archived and PR merged
+
+This approach:
+- Uses git as the source of truth for code state
+- Enables resume from any machine by fetching the branch
+- Requires no additional database or state files
+- Is human-readable and inspectable
+
+### 3. Proxy Service for Credential Injection
+
+A custom Go proxy service injects credentials and logs all requests:
+- **LLM API tokens**: Intercepts `/v1/*` requests and injects API keys
+- **GitHub tokens**: All other requests default to GitHub API with token injection
+- **Request logging**: Logs all requests with method, path, duration, and custom user agent
+- **User agent**: `openspec-agent-proxy/1.0` for request identification
+
+The proxy is a single static binary (~10MB) with no runtime dependencies. The agent container has no direct access to secrets. All credentials are isolated in the proxy container.
+
+**Routing:**
+- `/v1/*` → LLM provider API (Anthropic/OpenAI)
+- `/health` → Health check endpoint
+- Everything else → GitHub API (default)
+
+**Benefits of Go implementation:**
+- Single static binary, no Node.js runtime needed
+- Built-in request logging for observability
+- Custom user agent for request tracking
+- Multi-stage Docker build for minimal image size
+- Full control for future middleware (rate limiting, metrics, etc.)
+
+### 4. Maintainer Verification
+
+Only issues and comments from users in a hardcoded maintainer list are processed. This ensures:
+- Only authorized users can trigger agent workflows
+- Non-maintainer actions are ignored
+- Human responsibility for keeping the list accurate
+
+### 5. Docker Compose Deployment
+
+The system runs as two containers via Docker Compose:
+- **Agent container**: Runs the polling loop and Pi SDK sessions
+- **Proxy container**: Injects credentials into external requests
+
+Benefits:
+- Isolates the agent from the host machine
+- Network isolation between containers
+- Persistent volumes for session storage
+- Easy configuration via environment variables
+
+## Resume Safety
+
+The agent is designed to be resume-safe at every step:
+
+1. **Every state transition** creates a git commit with an `agent-status:` tag
+2. **Branch is pushed** to origin after each state commit
+3. **On restart**, the agent reads the latest commit to determine resume point
+4. **If local files are lost**, the agent can re-clone and read state from remote
+5. **GitHub deletes branches** after merge, which signals cleanup
+
+## CI Integration
+
+A CI check ensures specs are archived before PR merge:
+- If a PR has label `agent:archive` but the spec is not archived, CI fails
+- This prevents out-of-order merges
+- The check enforces the workflow order
+
+## Configuration
+
+The agent is configured via environment variables:
+- `REPO_URL`: GitHub repository URL
+- `MAINTAINERS`: Comma-separated list of maintainer usernames
+- `POLL_INTERVAL`: Polling interval in milliseconds (default: 60000)
+- `PROXY_URL`: Proxy service endpoint
+
+The Go proxy is configured via environment variables:
+- `PROXY_PORT`: Port to listen on (default: 8080)
+- `LLM_API_KEY`: LLM provider API key
+- `LLM_API_URL`: LLM provider API endpoint
+- `GITHUB_TOKEN`: GitHub personal access token
+
+## Proxy Request Logging
+
+The Go proxy logs all requests with:
+- **Request method and path**: e.g., `[LLM] POST /v1/messages`
+- **Source address**: IP address of the requesting container
+- **Duration**: Time taken to complete the request
+- **Custom user agent**: `openspec-agent-proxy/1.0`
+
+Example log output:
+```
+[LLM] POST /v1/messages from 172.20.0.5
+[LLM] POST /v1/messages completed in 2.3s
+[GitHub] GET /repos/org/repo/issues from 172.20.0.5
+[GitHub] GET /repos/org/repo/issues completed in 150ms
+```
+
+This enables observability into which issues/branches are making requests and helps debug authentication failures.
+
+## Session Management
+
+Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
+- Sessions are isolated per issue
+- Session state persists across agent restarts
+- Sessions are deleted when the PR is merged or closed
+- The `.pi/sessions/` directory is in `.gitignore`
+
+## Error Handling
+
+The agent handles errors gracefully:
+- Logs errors and does not proceed on failure
+- Waits for human intervention when state is inconsistent
+- Reminds maintainers of next steps via GitHub comments
+- Does not automatically transition labels (human responsibility)
+
+## Related Documentation
+
+- [AGENTS.md](../AGENTS.md) - Project instructions and conventions
+- [OpenSpec Change: pi-sdk-integration](../openspec/changes/pi-sdk-integration/) - Detailed change artifacts

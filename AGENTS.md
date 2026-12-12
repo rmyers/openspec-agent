@@ -14,8 +14,8 @@ Agent that polls a configured git repo for labeled issues and executes OpenSpec 
 ## Project structure
 
 - `src/` — TypeScript source
-- `.pi/sessions/` — per-issue session state (gitignored, not committed)
-- `.openspec/` — OpenSpec runtime state
+- `openspec/` — OpenSpec runtime state
+- `docs/` — Architecture and design documentation
 
 ## Conventions
 
@@ -23,3 +23,4 @@ Agent that polls a configured git repo for labeled issues and executes OpenSpec 
 - Minimal dependencies; prefer stdlib
 - Commit message style: conventional commits
 - One task at a time in a queue; resume-safe commits
+- Proposals should update `docs/` with architecture changes

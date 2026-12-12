@@ -1,8 +1,4 @@
-import { createAgent } from "./agent.js";
+// Entry point for the openspec-agent
+// Will be reimplemented with Pi SDK integration
 
-const agent = createAgent();
-
-await agent.run().catch((err) => {
-  console.error("Agent fatal error:", err);
-  process.exit(1);
-});
+console.log("openspec-agent: TODO - implement with Pi SDK");
