@@ -1,7 +1,14 @@
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { createAgentSession, SessionManager, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSession,
+  SessionManager,
+  ModelRuntime,
+  DefaultResourceLoader,
+  getAgentDir,
+  type ExtensionFactory,
+} from "@earendil-works/pi-coding-agent";
 import { AgentConfig } from "./config.js";
 
 export interface Issue {
@@ -28,6 +35,15 @@ export type AgentStatus =
 export interface StateInfo {
   status: AgentStatus;
   taskNumber?: number;
+}
+
+// buildIssueAttributionHeaders returns the internal attribution headers that
+// tag a session's provider requests with the issue number. Kept pure so it can
+// be unit-tested without the SDK.
+export function buildIssueAttributionHeaders(
+  issueNumber: number
+): Record<string, string> {
+  return { "X-Issue-Number": String(issueNumber) };
 }
 
 export class Agent {
@@ -280,6 +296,30 @@ export class Agent {
     }
   }
 
+  // Builds an inline extension that tags every provider request of the
+  // session with the issue's attribution header.
+  private createIssueAttributionExtension(issueNumber: number): ExtensionFactory {
+    return (pi) => {
+      pi.on("before_provider_headers", (event) => {
+        Object.assign(event.headers, buildIssueAttributionHeaders(issueNumber));
+      });
+    };
+  }
+
+  // Creates a resource loader carrying the issue-attribution extension so the
+  // proxy can attribute this session's requests to the issue.
+  private async createIssueAttributionResourceLoader(
+    issueNumber: number
+  ): Promise<DefaultResourceLoader> {
+    const loader = new DefaultResourceLoader({
+      cwd: this.config.repoPath,
+      agentDir: getAgentDir(),
+      extensionFactories: [this.createIssueAttributionExtension(issueNumber)],
+    });
+    await loader.reload();
+    return loader;
+  }
+
   private async createSessionForIssue(issue: Issue): Promise<void> {
     const sessionDir = join(this.config.sessionsDir, String(issue.number));
 
@@ -297,10 +337,12 @@ export class Agent {
       catalogBaseUrl: this.config.proxyUrl,
     });
 
+    const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
     const { session } = await createAgentSession({
       cwd: this.config.repoPath,
       sessionManager,
       modelRuntime,
+      resourceLoader,
     });
 
     console.log(`Created Pi session for issue #${issue.number}`);
@@ -326,10 +368,12 @@ export class Agent {
       catalogBaseUrl: this.config.proxyUrl,
     });
 
+    const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
     const { session } = await createAgentSession({
       cwd: this.config.repoPath,
       sessionManager,
       modelRuntime,
+      resourceLoader,
     });
 
     console.log(`Running propose workflow for issue #${issue.number}`);
@@ -367,10 +411,12 @@ export class Agent {
       catalogBaseUrl: this.config.proxyUrl,
     });
 
+    const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
     const { session } = await createAgentSession({
       cwd: this.config.repoPath,
       sessionManager,
       modelRuntime,
+      resourceLoader,
     });
 
     console.log(`Running apply workflow for issue #${issue.number}`);
@@ -424,10 +470,12 @@ export class Agent {
       catalogBaseUrl: this.config.proxyUrl,
     });
 
+    const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
     const { session } = await createAgentSession({
       cwd: this.config.repoPath,
       sessionManager,
       modelRuntime,
+      resourceLoader,
     });
 
     console.log(`Running archive workflow for issue #${issue.number}`);

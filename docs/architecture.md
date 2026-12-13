@@ -135,8 +135,8 @@ This approach:
 A custom Go proxy service injects credentials and logs all requests:
 - **LLM API tokens**: Intercepts `/v1/*` requests and injects API keys
 - **GitHub tokens**: All other requests default to GitHub API with token injection
-- **Request logging**: Logs all requests with method, path, duration, and custom user agent
-- **User agent**: `openspec-agent-proxy/1.0` for request identification
+- **Request logging**: Structured `log/slog` records (method, path, source address, duration, upstream) rendered as colored console output, plus the issue number when a request carries issue attribution
+- **User agent**: `openspec-agent-proxy/1.0`, or `openspec-agent-proxy/1.0 (issue-<n>)` when the request is attributed to an issue via the internal `X-Issue-Number` header
 
 The proxy is a single static binary (~10MB) with no runtime dependencies. The agent container has no direct access to secrets. All credentials are isolated in the proxy container.
 
@@ -204,18 +204,28 @@ The Go proxy is configured via environment variables:
 
 ## Proxy Request Logging
 
-The Go proxy logs all requests with:
-- **Request method and path**: e.g., `[LLM] POST /v1/messages`
-- **Source address**: IP address of the requesting container
-- **Duration**: Time taken to complete the request
-- **Custom user agent**: `openspec-agent-proxy/1.0`
+The Go proxy emits structured `log/slog` records rendered to stderr as colored console output via `github.com/lmittmann/tint`. Each proxied request produces one record with these attributes:
+- **upstream**: target service (`LLM`, `GitHub`, or `health`)
+- **method**: HTTP method
+- **path**: request path
+- **remote_addr**: source address of the requesting container
+- **duration**: time taken to complete the request
+- **issue**: issue number, present only when the request carries issue attribution
 
-Example log output:
+### Issue attribution
+
+The agent tags its provider requests with an internal `X-Issue-Number: <n>` header. The proxy validates the value as a positive integer, strips the header before forwarding, and then:
+- Sets the upstream User-Agent to `openspec-agent-proxy/1.0 (issue-<n>)` when valid, or the base `openspec-agent-proxy/1.0` otherwise.
+- Adds the `issue` attribute to the log record when attributed.
+
+Invalid or missing values fall back to the base User-Agent and are logged without an issue number. The `X-Issue-Number` header is never forwarded upstream.
+
+Example log output (startup and requests, including an issue-attributed request):
 ```
-[LLM] POST /v1/messages from 172.20.0.5
-[LLM] POST /v1/messages completed in 2.3s
-[GitHub] GET /repos/org/repo/issues from 172.20.0.5
-[GitHub] GET /repos/org/repo/issues completed in 150ms
+Dec 12 17:19:55.041 INF openspec-agent-proxy starting
+Dec 12 17:19:55.041 INF listening port=18081
+Dec 12 17:19:59.853 INF request upstream=health method=GET path=/health remote_addr=[::1]:58939
+Dec 12 17:19:59.867 INF request upstream=LLM method=POST path=/v1/messages remote_addr=[::1]:58940 duration=1.720334ms issue=42
 ```
 
 This enables observability into which issues/branches are making requests and helps debug authentication failures.

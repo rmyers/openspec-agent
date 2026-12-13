@@ -9,6 +9,8 @@ context: |
   All changes must be resume-safe: commit each step and push as needed so another agent can pick up where it left off.
   Session state lives in .pi/sessions/ (per issue) and must never be committed.
   TypeScript strict mode is required; no implicit any.
+  A new branch must be the first operation for a new proposal or change; never commit to main.
+  When a task is completed, immediately check its checkbox in tasks.md, then immediately commit the change to the branch before doing anything else.
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.
@@ -26,9 +28,9 @@ rules:
 operations:
   apply:
     guidance:
-      - Mark tasks as done when finishing a step
-      - Commit each step before pushing
-      - Keep the branch resuable for resume
+      - When a task is completed, immediately check its checkbox in tasks.md, then immediately commit the change to the current branch before doing anything else
+      - Never commit to main; all work happens on the change's branch
+      - Keep the branch reusable for resume
   archive:
     guidance:
       - Summarize the archive outcome before finishing

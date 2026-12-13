@@ -1,15 +1,20 @@
 package main
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
+
+	"github.com/lmittmann/tint"
 )
 
 const userAgent = "openspec-agent-proxy/1.0"
+
+const issueHeader = "X-Issue-Number"
 
 // LoggingProxy wraps a reverse proxy with logging and token injection
 type LoggingProxy struct {
@@ -17,46 +22,74 @@ type LoggingProxy struct {
 	token      string
 	authHeader string
 	name       string
+	logger     *slog.Logger
+}
+
+// newLogger returns a structured logger with colored console output to stderr.
+func newLogger() *slog.Logger {
+	return slog.New(tint.NewHandler(os.Stderr, nil))
+}
+
+// buildUserAgent returns the upstream User-Agent, appending the issue
+// attribution comment when a positive issue number is provided.
+func buildUserAgent(issueNumber int) string {
+	if issueNumber > 0 {
+		return userAgent + " (issue-" + strconv.Itoa(issueNumber) + ")"
+	}
+	return userAgent
+}
+
+// parseIssueNumber parses an X-Issue-Number header value, accepting only
+// positive integers.
+func parseIssueNumber(value string) (int, bool) {
+	n, err := strconv.Atoi(value)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 // ServeHTTP logs requests and injects authentication tokens
 func (lp *LoggingProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
-	// Log request details
-	log.Printf("[%s] %s %s from %s",
-		lp.name,
-		r.Method,
-		r.URL.Path,
-		r.RemoteAddr,
-	)
+	issueNumber, attributed := parseIssueNumber(r.Header.Get(issueHeader))
+	r.Header.Del(issueHeader)
 
-	// Set custom user agent
-	r.Header.Set("User-Agent", userAgent)
+	// Set custom user agent with issue attribution when present
+	r.Header.Set("User-Agent", buildUserAgent(issueNumber))
 
 	// Inject authentication token
 	if lp.token != "" {
 		r.Header.Set("Authorization", lp.authHeader+" "+lp.token)
 	}
 
-	// Forward request and log completion
+	// Forward request
 	lp.proxy.ServeHTTP(w, r)
 
-	duration := time.Since(start)
-	log.Printf("[%s] %s %s completed in %v",
-		lp.name,
-		r.Method,
-		r.URL.Path,
-		duration,
-	)
+	attrs := []any{
+		slog.String("upstream", lp.name),
+		slog.String("method", r.Method),
+		slog.String("path", r.URL.Path),
+		slog.String("remote_addr", r.RemoteAddr),
+		slog.Duration("duration", time.Since(start)),
+	}
+	if attributed {
+		attrs = append(attrs, slog.Int("issue", issueNumber))
+	}
+
+	lp.logger.Info("request", attrs...)
 }
 
 func main() {
+	logger := newLogger()
+
 	// Validate required environment variables
 	requiredVars := []string{"LLM_API_KEY", "GITHUB_TOKEN", "LLM_API_URL"}
 	for _, varName := range requiredVars {
 		if os.Getenv(varName) == "" {
-			log.Fatalf("Missing required environment variable: %s", varName)
+			logger.Error("missing required environment variable", "var", varName)
+			os.Exit(1)
 		}
 	}
 
@@ -68,7 +101,8 @@ func main() {
 	// LLM API proxy
 	llmURL, err := url.Parse(os.Getenv("LLM_API_URL"))
 	if err != nil {
-		log.Fatalf("Invalid LLM_API_URL: %v", err)
+		logger.Error("invalid LLM_API_URL", "err", err)
+		os.Exit(1)
 	}
 
 	llmProxy := &LoggingProxy{
@@ -76,12 +110,14 @@ func main() {
 		token:      os.Getenv("LLM_API_KEY"),
 		authHeader: "Bearer",
 		name:       "LLM",
+		logger:     logger,
 	}
 
 	// GitHub API proxy
 	ghURL, err := url.Parse("https://api.github.com")
 	if err != nil {
-		log.Fatalf("Invalid GitHub URL: %v", err)
+		logger.Error("invalid GitHub URL", "err", err)
+		os.Exit(1)
 	}
 
 	ghProxy := &LoggingProxy{
@@ -89,10 +125,17 @@ func main() {
 		token:      os.Getenv("GITHUB_TOKEN"),
 		authHeader: "token",
 		name:       "GitHub",
+		logger:     logger,
 	}
 
 	// Health check endpoint
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		logger.Info("request",
+			slog.String("upstream", "health"),
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.String("remote_addr", r.RemoteAddr),
+		)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status":"ok","service":"openspec-agent-proxy"}`))
@@ -113,14 +156,15 @@ func main() {
 		ghProxy.ServeHTTP(w, r)
 	})
 
-	log.Println("openspec-agent-proxy starting...")
-	log.Printf("Listening on port %s", port)
-	log.Printf("LLM API URL: %s", os.Getenv("LLM_API_URL"))
-	log.Printf("LLM API Key: %s", maskToken(os.Getenv("LLM_API_KEY")))
-	log.Printf("GitHub Token: %s", maskToken(os.Getenv("GITHUB_TOKEN")))
+	logger.Info("openspec-agent-proxy starting")
+	logger.Info("listening", slog.String("port", port))
+	logger.Info("llm api url", slog.String("url", os.Getenv("LLM_API_URL")))
+	logger.Info("llm api key", slog.String("key", maskToken(os.Getenv("LLM_API_KEY"))))
+	logger.Info("github token", slog.String("token", maskToken(os.Getenv("GITHUB_TOKEN"))))
 
 	if err := http.ListenAndServe(":"+port, nil); err != nil {
-		log.Fatalf("Server failed: %v", err)
+		logger.Error("server failed", "err", err)
+		os.Exit(1)
 	}
 }
 

@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert";
 import { config } from "dotenv";
 import { resolve } from "path";
+import { buildIssueAttributionHeaders } from "../agent.js";
 
 // Load .env file for tests
 config({ path: resolve(process.cwd(), ".env") });
@@ -106,5 +107,17 @@ describe("Agent", () => {
       // TODO: Test createAgent function
       assert.ok(true);
     });
+  });
+});
+
+describe("buildIssueAttributionHeaders", () => {
+  it("builds the X-Issue-Number header for an issue", () => {
+    assert.deepStrictEqual(buildIssueAttributionHeaders(42), {
+      "X-Issue-Number": "42",
+    });
+  });
+
+  it("stringifies the issue number", () => {
+    assert.strictEqual(buildIssueAttributionHeaders(7)["X-Issue-Number"], "7");
   });
 });

@@ -19,7 +19,8 @@ Agent that polls a configured git repo for labeled issues and executes OpenSpec 
 
 ## Conventions
 
-- Whenever you are asked to change the code or propose a change, start a new branch (this applies to work on this repo)
+- Start a new branch as the first operation whenever you are asked to change the code or propose a change; never commit to main (this applies to work on this repo)
+- When a task is completed, immediately check its checkbox in tasks.md, then immediately commit the change to the branch before doing anything else
 - TypeScript strict mode, no implicit any
 - Minimal dependencies; prefer stdlib
 - Commit message style: conventional commits
