@@ -66,10 +66,10 @@ The agent container SHALL have a persistent volume for `.pi/sessions/` that surv
 - **THEN** the `.pi/sessions/` directory is in `.gitignore` and never committed
 
 ### Requirement: Configurable via environment variables
-The system SHALL be configurable via environment variables for repository URL, maintainer list, poll interval, and proxy endpoints.
+The system SHALL be configurable via environment variables for GitHub repository owner/name, maintainer list, poll interval, and proxy endpoints.
 
 #### Scenario: Configuration via env vars
-- **GIVEN** environment variables `REPO_URL`, `MAINTAINERS`, `POLL_INTERVAL` are set
+- **GIVEN** environment variables `GITHUB_OWNER`, `GITHUB_REPO`, `MAINTAINERS`, `POLL_INTERVAL` are set
 - **WHEN** the agent container starts
 - **THEN** the agent uses these values for configuration
 

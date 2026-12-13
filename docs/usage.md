@@ -13,8 +13,9 @@ This guide explains how to set up and run the OpenSpec Agent.
 Create a `.env` file in the project root with the following variables:
 
 ```env
-# GitHub repository URL
-REPO_URL=https://github.com/your-org/your-repo
+# GitHub repository owner and name (all URLs are constructed from these)
+GITHUB_OWNER=your-org
+GITHUB_REPO=your-repo
 
 # Comma-separated list of maintainer usernames (who can trigger workflows)
 MAINTAINERS=alice,bob,carol
@@ -29,23 +30,43 @@ PROXY_URL=http://proxy:8080
 LLM_API_URL=https://api.anthropic.com
 LLM_API_KEY=your-llm-api-key
 
-# GitHub token (used by proxy container)
+# GitHub token (used by proxy container; injected into git + API requests)
 GITHUB_TOKEN=your-github-token
+
+# Optional username for git Basic auth (GitHub ignores it for PAT auth)
+GIT_AUTH_USERNAME=
+
+# Model selection (used by the agent for various tasks)
+MODEL_NAME=claude-sonnet-4-5
+SMALL_MODEL_NAME=claude-haiku-4-5
 ```
 
 ### Environment Variables
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `REPO_URL` | Yes | - | GitHub repository URL to poll |
+| `GITHUB_OWNER` | Yes | - | GitHub repository owner |
+| `GITHUB_REPO` | Yes | - | GitHub repository name |
 | `MAINTAINERS` | Yes | - | Comma-separated list of authorized usernames |
 | `POLL_INTERVAL` | No | `60000` | Polling interval in milliseconds |
 | `PROXY_URL` | No | `http://proxy:8080` | Proxy service endpoint |
 | `LLM_API_URL` | Yes* | - | LLM provider API endpoint (*proxy only) |
 | `LLM_API_KEY` | Yes* | - | LLM provider API key (*proxy only) |
 | `GITHUB_TOKEN` | Yes* | - | GitHub personal access token (*proxy only) |
+| `GIT_AUTH_USERNAME` | No | `openspec-agent` | Username for git Basic auth (*proxy only; ignored by GitHub for PATs) |
+| `MODEL_NAME` | No | SDK/proxy default | Primary model for implementation/apply tasks |
+| `SMALL_MODEL_NAME` | No | SDK/proxy default | Smaller model for triage/classification tasks |
 
 *Required for proxy container, not for agent container.
+
+## Model Selection
+
+The agent reads two optional model variables from the environment:
+
+- `MODEL_NAME` — the primary model used for implementation/apply work.
+- `SMALL_MODEL_NAME` — a smaller, cheaper model intended for lightweight tasks.
+
+The planned use is a **triage step**: a session first runs with `SMALL_MODEL_NAME` to inspect an issue/branch and decide how it should be processed, then hands off to `MODEL_NAME` for the actual work. This routing is not implemented yet — the variables are plumbed through `AgentConfig` (`config.modelName`, `config.smallModelName`) and are ready to be resolved into Pi SDK `Model` objects when the triage/task-routing work is built. Until then, sessions use the SDK/proxy default model.
 
 ## GitHub Setup
 
@@ -103,6 +124,64 @@ Create these labels in your repository (Issues → Labels):
 
 Add the GitHub usernames of people who should be able to trigger agent workflows to the `MAINTAINERS` variable in `.env`. Only issues and comments from these users will be processed.
 
+## Git Authentication via Proxy (HTTPS)
+
+The agent container holds **no SSH keys and no credentials**. git authenticates through the proxy container, which injects a GitHub token into requests. This keeps secrets away from the agent — and therefore away from the Pi SDK's file/bash tools, which run as the same user and could otherwise read anything in the container.
+
+How it works:
+
+1. The entrypoint configures git to rewrite `https://github.com/` → `http://proxy:8080/git/` (via `url.insteadOf`).
+2. git clone/push/pull talks plain HTTP to the proxy on the Docker network.
+3. The proxy strips the `/git` prefix, forwards to `https://github.com` over TLS, and injects an `Authorization: Basic` header built from `GITHUB_TOKEN`.
+4. The token lives only in the proxy container's environment — it never enters the agent container's filesystem, so the SDK cannot read it.
+
+### Requirements
+
+- Set `GITHUB_TOKEN` in `.env` (proxy container). It needs **Contents: read/write** on the target repo (to push) plus **Issues** and **Pull requests: read/write** (for the `gh` workflow).
+- `GIT_AUTH_USERNAME` is optional — the username part of git's Basic auth. GitHub ignores it when authenticating with a PAT (it only requires a non-empty value); it defaults to `openspec-agent`.
+
+### Commits are unsigned
+
+Because no SSH/GPG key exists in the agent container, commits are **not signed**. This is a deliberate trade-off: signing would require a private key inside the container where the SDK's tools could read it. Verified/signed commits would need an isolated signing service (out of scope for now).
+
+### Verify
+
+With `GITHUB_TOKEN` set, confirm git authenticates through the proxy:
+
+```bash
+docker compose up -d
+# The entrypoint clones the repo (constructed from GITHUB_OWNER/GITHUB_REPO)
+# into /app/repo on start. Confirm it worked and that git can reach GitHub
+# through the proxy:
+docker compose exec agent git -C /app/repo remote -v
+docker compose exec agent git -C /app/repo ls-remote --exit-code origin HEAD
+```
+
+A successful `ls-remote` means the proxy injected a valid token and GitHub accepted it.
+
+### Notes
+
+- The agent container runs as a non-root `nodejs` user (uid 1001).
+- `GIT_TERMINAL_PROMPT=0` is set, so git fails fast instead of hanging on a credential prompt.
+- On startup the entrypoint constructs the clone URL from `GITHUB_OWNER`/`GITHUB_REPO` and clones it into `/app/repo` (the `repo-data` volume) if it is not already a git repo, and fetches on subsequent starts. If the clone fails, it retries up to 5 times and then exits so the container restart policy retries.
+- The entrypoint waits up to 15s for `http://proxy:8080/health` before cloning, so the proxy is ready.
+
+### GitHub API via Proxy (gh CLI)
+
+The agent also reaches the GitHub API through the proxy. `gh`'s high-level commands (`gh issue list`, `gh pr create`, ...) cannot be pointed at a custom base URL — `GH_HOST` forces HTTPS and enterprise API paths — so the agent calls `gh api` with full proxy URLs instead (e.g. `http://proxy:8080/repos/OWNER/REPO/issues`).
+
+- The agent container holds only a **non-secret placeholder** `GH_TOKEN` (`proxy-injected`): `gh` refuses to run without a token, but it never sends `GH_TOKEN` to non-github.com hosts, and the proxy injects the real `Authorization` header upstream anyway.
+- Requests travel as plain HTTP to the proxy on the Docker network, so no secret is required inside the agent container.
+- API requests carry the internal `X-Issue-Number` header, so the proxy logs them with issue attribution (same mechanism as LLM requests).
+
+Verify with:
+
+```bash
+docker compose exec agent gh api "http://proxy:8080/repos/OWNER/REPO" --jq .full_name
+```
+
+A successful response means the proxy injected a valid token and GitHub accepted it.
+
 ## Running the Agent
 
 ### Docker Compose (Recommended)
@@ -121,6 +200,27 @@ docker-compose down
 ```
 
 The agent container has no direct access to secrets. All credentials are injected by the proxy container.
+
+### Docker Volumes
+
+Two named volumes persist agent state across container restarts:
+
+- `repo-data` → `/app/repo` — the working git clone
+- `pi-sessions` → `/app/.pi/sessions` — per-issue Pi SDK sessions
+
+View their contents through the running container:
+
+```bash
+docker compose exec agent ls -la /app/repo
+docker compose exec agent ls -la /app/.pi/sessions
+```
+
+Or inspect them directly (volume names are prefixed with the compose project name):
+
+```bash
+docker run --rm -v openspec-agent_repo-data:/data alpine ls -la /data
+docker run --rm -v openspec-agent_pi-sessions:/data alpine ls -laR /data
+```
 
 ### Local Execution
 
@@ -173,9 +273,9 @@ This starts a local server at `http://localhost:3000` with live reload. The docu
 
 ### Agent fails to start
 
-**Error**: `REPO_URL environment variable is required` or `MAINTAINERS environment variable is required`
+**Error**: `GITHUB_OWNER environment variable is required`, `GITHUB_REPO environment variable is required`, or `MAINTAINERS environment variable is required`
 
-**Solution**: Ensure your `.env` file contains `REPO_URL` and `MAINTAINERS`.
+**Solution**: Ensure your `.env` file contains `GITHUB_OWNER`, `GITHUB_REPO`, and `MAINTAINERS`.
 
 ### Agent can't access GitHub
 

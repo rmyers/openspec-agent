@@ -57,6 +57,7 @@ jobs:
       - name: Run tests
         run: npm test
         env:
-          REPO_URL: ${{ secrets.REPO_URL }}
+          GITHUB_OWNER: ${{ secrets.GITHUB_OWNER }}
+          GITHUB_REPO: ${{ secrets.GITHUB_REPO }}
           MAINTAINERS: ${{ secrets.MAINTAINERS }}
           PROXY_URL: http://proxy:8080

@@ -35,7 +35,8 @@ The OpenSpec Agent automates the workflow of proposing, implementing, and archiv
 Create a `.env` file with the following variables:
 
 ```env
-REPO_URL=https://github.com/your-org/your-repo
+GITHUB_OWNER=your-org
+GITHUB_REPO=your-repo
 MAINTAINERS=user1,user2,user3
 POLL_INTERVAL=60000
 PROXY_URL=http://proxy:8080

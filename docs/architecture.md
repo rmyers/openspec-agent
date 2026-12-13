@@ -145,6 +145,11 @@ The proxy is a single static binary (~10MB) with no runtime dependencies. The ag
 - `/health` → Health check endpoint
 - Everything else → GitHub API (default)
 
+**GitHub CLI integration:**
+- The agent calls `gh api` with full proxy URLs (e.g. `http://proxy:8080/repos/OWNER/REPO/issues`). `gh`'s high-level commands cannot be redirected — `GH_HOST` forces HTTPS and enterprise API paths — but `gh api` accepts absolute URLs over plain HTTP.
+- The agent container holds only a non-secret placeholder `GH_TOKEN`: `gh` requires a token to be present but never sends it to non-github.com hosts, and the proxy injects the real `Authorization` header upstream.
+- GitHub API requests carry the internal `X-Issue-Number` header, so the proxy logs them with issue attribution just like LLM requests.
+
 **Benefits of Go implementation:**
 - Single static binary, no Node.js runtime needed
 - Built-in request logging for observability
@@ -191,7 +196,8 @@ A CI check ensures specs are archived before PR merge:
 ## Configuration
 
 The agent is configured via environment variables:
-- `REPO_URL`: GitHub repository URL
+- `GITHUB_OWNER`: GitHub repository owner
+- `GITHUB_REPO`: GitHub repository name
 - `MAINTAINERS`: Comma-separated list of maintainer usernames
 - `POLL_INTERVAL`: Polling interval in milliseconds (default: 60000)
 - `PROXY_URL`: Proxy service endpoint

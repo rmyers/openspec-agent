@@ -7,13 +7,23 @@ services:
       dockerfile: Dockerfile
     container_name: openspec-agent
     environment:
-      - REPO_URL=${REPO_URL}
+      - GITHUB_OWNER=${GITHUB_OWNER}
+      - GITHUB_REPO=${GITHUB_REPO}
       - MAINTAINERS=${MAINTAINERS}
       - POLL_INTERVAL=${POLL_INTERVAL:-60000}
       - PROXY_URL=http://proxy:8080
+      # Non-secret placeholder: gh refuses to run without a token, but never
+      # sends it to non-github.com hosts. The proxy injects the real one.
+      - GH_TOKEN=proxy-injected
+      - MODEL_NAME=${MODEL_NAME:-}
+      - SMALL_MODEL_NAME=${SMALL_MODEL_NAME:-}
+      - REPO_PATH=/app/repo
+      - SESSIONS_DIR=/app/.pi/sessions
+      - GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-rmyers-agent}
+      - GIT_AUTHOR_EMAIL=${GIT_AUTHOR_EMAIL:-rmyers-agent@users.noreply.github.com}
     volumes:
       - pi-sessions:/app/.pi/sessions
-      - ./repo:/app/repo
+      - repo-data:/app/repo
     depends_on:
       - proxy
     networks:
@@ -30,12 +40,14 @@ services:
       - LLM_API_KEY=${LLM_API_KEY}
       - LLM_API_URL=${LLM_API_URL}
       - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - GIT_AUTH_USERNAME=${GIT_AUTH_USERNAME:-}
     networks:
       - openspec-network
     restart: unless-stopped
 
 volumes:
   pi-sessions:
+  repo-data:
 
 networks:
   openspec-network:

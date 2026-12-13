@@ -92,12 +92,14 @@ describe("Agent", () => {
   describe("Configuration", () => {
     it("should use environment variables for configuration", () => {
       // Set defaults if not in .env file
-      process.env.REPO_URL = process.env.REPO_URL || "https://github.com/test/test-repo";
+      process.env.GITHUB_OWNER = process.env.GITHUB_OWNER || "test";
+      process.env.GITHUB_REPO = process.env.GITHUB_REPO || "test-repo";
       process.env.MAINTAINERS = process.env.MAINTAINERS || "testuser1,testuser2";
       process.env.POLL_INTERVAL = process.env.POLL_INTERVAL || "1000";
       process.env.PROXY_URL = process.env.PROXY_URL || "http://localhost:8080";
 
-      assert.ok(process.env.REPO_URL);
+      assert.ok(process.env.GITHUB_OWNER);
+      assert.ok(process.env.GITHUB_REPO);
       assert.ok(process.env.MAINTAINERS);
       assert.ok(process.env.POLL_INTERVAL);
       assert.ok(process.env.PROXY_URL);

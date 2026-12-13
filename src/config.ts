@@ -1,8 +1,11 @@
 export interface AgentConfig {
   repoPath: string;
-  repoUrl: string;
+  githubOwner: string;
+  githubRepo: string;
   maintainers: string[];
   sessionsDir: string;
   pollIntervalMs: number;
   proxyUrl: string;
+  modelName?: string;
+  smallModelName?: string;
 }

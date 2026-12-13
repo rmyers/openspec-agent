@@ -1,9 +1,14 @@
 import { AgentConfig } from "./config.js";
 
 export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
-  const repoUrl = env.REPO_URL;
-  if (!repoUrl) {
-    throw new Error("REPO_URL environment variable is required");
+  const githubOwner = env.GITHUB_OWNER;
+  if (!githubOwner) {
+    throw new Error("GITHUB_OWNER environment variable is required");
+  }
+
+  const githubRepo = env.GITHUB_REPO;
+  if (!githubRepo) {
+    throw new Error("GITHUB_REPO environment variable is required");
   }
 
   const maintainersStr = env.MAINTAINERS;
@@ -18,12 +23,21 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
 
   const proxyUrl = env.PROXY_URL || "http://proxy:8080";
 
+  const repoPath = env.REPO_PATH || process.cwd();
+  const sessionsDir = env.SESSIONS_DIR || ".pi/sessions";
+
+  const modelName = env.MODEL_NAME || undefined;
+  const smallModelName = env.SMALL_MODEL_NAME || undefined;
+
   return {
-    repoPath: process.cwd(),
-    repoUrl,
+    repoPath,
+    githubOwner,
+    githubRepo,
     maintainers,
-    sessionsDir: ".pi/sessions",
+    sessionsDir,
     pollIntervalMs,
     proxyUrl,
+    modelName,
+    smallModelName,
   };
 }

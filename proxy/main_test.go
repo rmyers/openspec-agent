@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -256,4 +257,87 @@ func TestGitHubPathStripping(t *testing.T) {
 	// No longer needed - GitHub is now the default for all non-/v1 routes
 	// This test is kept for documentation purposes
 	t.Skip("GitHub routing changed: all non-/v1 routes now go to GitHub by default")
+}
+
+func TestBasicAuthValue(t *testing.T) {
+	got := basicAuthValue("openspec-agent", "secret-token")
+	want := base64.StdEncoding.EncodeToString([]byte("openspec-agent:secret-token"))
+	if got != want {
+		t.Errorf("basicAuthValue = %q, want %q", got, want)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(got)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if string(decoded) != "openspec-agent:secret-token" {
+		t.Errorf("decoded = %q, want %q", string(decoded), "openspec-agent:secret-token")
+	}
+}
+
+func TestGitProxy_StripsPrefixAndInjectsBasicAuth(t *testing.T) {
+	var gotPath, gotQuery, gotAuth, gotHost string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		gotAuth = r.Header.Get("Authorization")
+		gotHost = r.Host
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	targetURL, _ := url.Parse(target.URL)
+	proxy := &LoggingProxy{
+		proxy:      newReverseProxy(targetURL, "/git"),
+		token:      basicAuthValue("openspec-agent", "secret-token"),
+		authHeader: "Basic",
+		name:       "Git",
+		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	req := httptest.NewRequest("GET", "/git/rmyers/repo.git/info/refs?service=git-upload-pack", nil)
+	w := httptest.NewRecorder()
+	proxy.ServeHTTP(w, req)
+
+	if gotPath != "/rmyers/repo.git/info/refs" {
+		t.Errorf("upstream path = %q, want %q", gotPath, "/rmyers/repo.git/info/refs")
+	}
+	if gotQuery != "service=git-upload-pack" {
+		t.Errorf("upstream query = %q, want %q", gotQuery, "service=git-upload-pack")
+	}
+	if want := "Basic " + basicAuthValue("openspec-agent", "secret-token"); gotAuth != want {
+		t.Errorf("upstream Authorization = %q, want %q", gotAuth, want)
+	}
+	if gotHost != targetURL.Host {
+		t.Errorf("upstream Host = %q, want %q", gotHost, targetURL.Host)
+	}
+}
+
+func TestReverseProxy_PinsHostWithEmptyPrefix(t *testing.T) {
+	var gotPath, gotHost string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotHost = r.Host
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	targetURL, _ := url.Parse(target.URL)
+	proxy := &LoggingProxy{
+		proxy:  newReverseProxy(targetURL, ""),
+		token:  "",
+		name:   "GitHub",
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	req := httptest.NewRequest("GET", "/repos/o/r/issues?state=open", nil)
+	req.Host = "proxy:8080"
+	w := httptest.NewRecorder()
+	proxy.ServeHTTP(w, req)
+
+	if gotPath != "/repos/o/r/issues" {
+		t.Errorf("upstream path = %q, want %q", gotPath, "/repos/o/r/issues")
+	}
+	if gotHost != targetURL.Host {
+		t.Errorf("upstream Host = %q, want %q", gotHost, targetURL.Host)
+	}
 }
