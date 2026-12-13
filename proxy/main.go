@@ -55,10 +55,11 @@ func parseIssueNumber(value string) (int, bool) {
 	return n, true
 }
 
-// newReverseProxyWithPrefix returns a reverse proxy for target that strips the
-// given path prefix from the request path before forwarding and pins the
-// outbound Host header to the target host.
-func newReverseProxyWithPrefix(target *url.URL, prefix string) *httputil.ReverseProxy {
+// newReverseProxy returns a reverse proxy for target that strips the given
+// path prefix (a no-op when empty) and pins the outbound Host header to the
+// target host. Pinning matters: upstreams like api.github.com reject requests
+// whose Host header names the proxy instead of the upstream.
+func newReverseProxy(target *url.URL, prefix string) *httputil.ReverseProxy {
 	rp := httputil.NewSingleHostReverseProxy(target)
 	original := rp.Director
 	rp.Director = func(r *http.Request) {
@@ -136,7 +137,7 @@ func main() {
 	}
 
 	llmProxy := &LoggingProxy{
-		proxy:      httputil.NewSingleHostReverseProxy(llmURL),
+		proxy:      newReverseProxy(llmURL, ""),
 		token:      os.Getenv("LLM_API_KEY"),
 		authHeader: "Bearer",
 		name:       "LLM",
@@ -151,7 +152,7 @@ func main() {
 	}
 
 	ghProxy := &LoggingProxy{
-		proxy:      httputil.NewSingleHostReverseProxy(ghURL),
+		proxy:      newReverseProxy(ghURL, ""),
 		token:      os.Getenv("GITHUB_TOKEN"),
 		authHeader: "token",
 		name:       "GitHub",
@@ -174,7 +175,7 @@ func main() {
 	}
 
 	gitProxy := &LoggingProxy{
-		proxy:      newReverseProxyWithPrefix(gitURL, gitPrefix),
+		proxy:      newReverseProxy(gitURL, gitPrefix),
 		token:      basicAuthValue(gitUsername, os.Getenv("GITHUB_TOKEN")),
 		authHeader: "Basic",
 		name:       "Git",
