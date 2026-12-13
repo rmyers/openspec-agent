@@ -58,4 +58,56 @@ describe("loadConfigFromEnv", () => {
 
     assert.deepStrictEqual(config.maintainers, ["alice", "bob", "carol"]);
   });
+
+  it("should honor REPO_PATH and SESSIONS_DIR when set", () => {
+    const env = {
+      REPO_URL: "https://github.com/test/repo",
+      MAINTAINERS: "alice",
+      REPO_PATH: "/app/repo",
+      SESSIONS_DIR: "/app/.pi/sessions",
+    } as NodeJS.ProcessEnv;
+
+    const config = loadConfigFromEnv(env);
+
+    assert.strictEqual(config.repoPath, "/app/repo");
+    assert.strictEqual(config.sessionsDir, "/app/.pi/sessions");
+  });
+
+  it("should default repoPath to cwd and sessionsDir to .pi/sessions", () => {
+    const env = {
+      REPO_URL: "https://github.com/test/repo",
+      MAINTAINERS: "alice",
+    } as NodeJS.ProcessEnv;
+
+    const config = loadConfigFromEnv(env);
+
+    assert.strictEqual(config.repoPath, process.cwd());
+    assert.strictEqual(config.sessionsDir, ".pi/sessions");
+  });
+
+  it("should parse MODEL_NAME and SMALL_MODEL_NAME when set", () => {
+    const env = {
+      REPO_URL: "https://github.com/test/repo",
+      MAINTAINERS: "alice",
+      MODEL_NAME: "claude-opus-4-5",
+      SMALL_MODEL_NAME: "claude-haiku-4-5",
+    } as NodeJS.ProcessEnv;
+
+    const config = loadConfigFromEnv(env);
+
+    assert.strictEqual(config.modelName, "claude-opus-4-5");
+    assert.strictEqual(config.smallModelName, "claude-haiku-4-5");
+  });
+
+  it("should leave model names undefined when not set", () => {
+    const env = {
+      REPO_URL: "https://github.com/test/repo",
+      MAINTAINERS: "alice",
+    } as NodeJS.ProcessEnv;
+
+    const config = loadConfigFromEnv(env);
+
+    assert.strictEqual(config.modelName, undefined);
+    assert.strictEqual(config.smallModelName, undefined);
+  });
 });

@@ -18,12 +18,20 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
 
   const proxyUrl = env.PROXY_URL || "http://proxy:8080";
 
+  const repoPath = env.REPO_PATH || process.cwd();
+  const sessionsDir = env.SESSIONS_DIR || ".pi/sessions";
+
+  const modelName = env.MODEL_NAME || undefined;
+  const smallModelName = env.SMALL_MODEL_NAME || undefined;
+
   return {
-    repoPath: process.cwd(),
+    repoPath,
     repoUrl,
     maintainers,
-    sessionsDir: ".pi/sessions",
+    sessionsDir,
     pollIntervalMs,
     proxyUrl,
+    modelName,
+    smallModelName,
   };
 }

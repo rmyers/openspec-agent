@@ -29,8 +29,15 @@ PROXY_URL=http://proxy:8080
 LLM_API_URL=https://api.anthropic.com
 LLM_API_KEY=your-llm-api-key
 
-# GitHub token (used by proxy container)
+# GitHub token (used by proxy container; injected into git + API requests)
 GITHUB_TOKEN=your-github-token
+
+# Optional username for git Basic auth (GitHub ignores it for PAT auth)
+GIT_AUTH_USERNAME=
+
+# Model selection (used by the agent for various tasks)
+MODEL_NAME=claude-sonnet-4-5
+SMALL_MODEL_NAME=claude-haiku-4-5
 ```
 
 ### Environment Variables
@@ -44,8 +51,20 @@ GITHUB_TOKEN=your-github-token
 | `LLM_API_URL` | Yes* | - | LLM provider API endpoint (*proxy only) |
 | `LLM_API_KEY` | Yes* | - | LLM provider API key (*proxy only) |
 | `GITHUB_TOKEN` | Yes* | - | GitHub personal access token (*proxy only) |
+| `GIT_AUTH_USERNAME` | No | `openspec-agent` | Username for git Basic auth (*proxy only; ignored by GitHub for PATs) |
+| `MODEL_NAME` | No | SDK/proxy default | Primary model for implementation/apply tasks |
+| `SMALL_MODEL_NAME` | No | SDK/proxy default | Smaller model for triage/classification tasks |
 
 *Required for proxy container, not for agent container.
+
+## Model Selection
+
+The agent reads two optional model variables from the environment:
+
+- `MODEL_NAME` — the primary model used for implementation/apply work.
+- `SMALL_MODEL_NAME` — a smaller, cheaper model intended for lightweight tasks.
+
+The planned use is a **triage step**: a session first runs with `SMALL_MODEL_NAME` to inspect an issue/branch and decide how it should be processed, then hands off to `MODEL_NAME` for the actual work. This routing is not implemented yet — the variables are plumbed through `AgentConfig` (`config.modelName`, `config.smallModelName`) and are ready to be resolved into Pi SDK `Model` objects when the triage/task-routing work is built. Until then, sessions use the SDK/proxy default model.
 
 ## GitHub Setup
 
@@ -102,6 +121,47 @@ Create these labels in your repository (Issues → Labels):
 ### Configure Maintainers
 
 Add the GitHub usernames of people who should be able to trigger agent workflows to the `MAINTAINERS` variable in `.env`. Only issues and comments from these users will be processed.
+
+## Git Authentication via Proxy (HTTPS)
+
+The agent container holds **no SSH keys and no credentials**. git authenticates through the proxy container, which injects a GitHub token into requests. This keeps secrets away from the agent — and therefore away from the Pi SDK's file/bash tools, which run as the same user and could otherwise read anything in the container.
+
+How it works:
+
+1. The entrypoint configures git to rewrite `https://github.com/` → `http://proxy:8080/git/` (via `url.insteadOf`).
+2. git clone/push/pull talks plain HTTP to the proxy on the Docker network.
+3. The proxy strips the `/git` prefix, forwards to `https://github.com` over TLS, and injects an `Authorization: Basic` header built from `GITHUB_TOKEN`.
+4. The token lives only in the proxy container's environment — it never enters the agent container's filesystem, so the SDK cannot read it.
+
+### Requirements
+
+- Set `GITHUB_TOKEN` in `.env` (proxy container). It needs **Contents: read/write** on the target repo (to push) plus **Issues** and **Pull requests: read/write** (for the `gh` workflow).
+- `GIT_AUTH_USERNAME` is optional — the username part of git's Basic auth. GitHub ignores it when authenticating with a PAT (it only requires a non-empty value); it defaults to `openspec-agent`.
+
+### Commits are unsigned
+
+Because no SSH/GPG key exists in the agent container, commits are **not signed**. This is a deliberate trade-off: signing would require a private key inside the container where the SDK's tools could read it. Verified/signed commits would need an isolated signing service (out of scope for now).
+
+### Verify
+
+With `GITHUB_TOKEN` set, confirm git authenticates through the proxy:
+
+```bash
+docker compose up -d
+# The entrypoint clones REPO_URL into /app/repo on start. Confirm it worked and
+# that git can reach GitHub through the proxy:
+docker compose exec agent git -C /app/repo remote -v
+docker compose exec agent git -C /app/repo ls-remote --exit-code origin HEAD
+```
+
+A successful `ls-remote` means the proxy injected a valid token and GitHub accepted it.
+
+### Notes
+
+- The agent container runs as a non-root `nodejs` user (uid 1001).
+- `GIT_TERMINAL_PROMPT=0` is set, so git fails fast instead of hanging on a credential prompt.
+- On startup the entrypoint clones `REPO_URL` into `/app/repo` (the `repo-data` volume) if it is not already a git repo, and fetches on subsequent starts. If the clone fails, it retries up to 5 times and then exits so the container restart policy retries.
+- The entrypoint waits up to 15s for `http://proxy:8080/health` before cloning, so the proxy is ready.
 
 ## Running the Agent
 

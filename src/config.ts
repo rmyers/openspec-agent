@@ -5,4 +5,6 @@ export interface AgentConfig {
   sessionsDir: string;
   pollIntervalMs: number;
   proxyUrl: string;
+  modelName?: string;
+  smallModelName?: string;
 }

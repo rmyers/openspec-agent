@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/base64"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/lmittmann/tint"
@@ -15,6 +17,10 @@ import (
 const userAgent = "openspec-agent-proxy/1.0"
 
 const issueHeader = "X-Issue-Number"
+
+// gitPrefix is the path prefix the agent container's git uses (via
+// url.insteadOf) so smart-HTTP requests reach this proxy instead of github.com.
+const gitPrefix = "/git"
 
 // LoggingProxy wraps a reverse proxy with logging and token injection
 type LoggingProxy struct {
@@ -47,6 +53,30 @@ func parseIssueNumber(value string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// newReverseProxyWithPrefix returns a reverse proxy for target that strips the
+// given path prefix from the request path before forwarding and pins the
+// outbound Host header to the target host.
+func newReverseProxyWithPrefix(target *url.URL, prefix string) *httputil.ReverseProxy {
+	rp := httputil.NewSingleHostReverseProxy(target)
+	original := rp.Director
+	rp.Director = func(r *http.Request) {
+		original(r)
+		r.URL.Path = strings.TrimPrefix(r.URL.Path, prefix)
+		if r.URL.Path == "" {
+			r.URL.Path = "/"
+		}
+		r.Host = target.Host
+	}
+	return rp
+}
+
+// basicAuthValue returns the value for an HTTP Basic Authorization header from
+// a username and token. GitHub ignores the username for PAT auth but requires
+// it to be non-empty.
+func basicAuthValue(username, token string) string {
+	return base64.StdEncoding.EncodeToString([]byte(username + ":" + token))
 }
 
 // ServeHTTP logs requests and injects authentication tokens
@@ -128,6 +158,29 @@ func main() {
 		logger:     logger,
 	}
 
+	// Git smart-HTTP proxy. The agent container's git is rewritten (via
+	// url.insteadOf) to http://<proxy>/git/..., so requests arrive as plain
+	// HTTP. Strip the prefix, forward to github.com over HTTPS, and inject
+	// Basic auth so the token never reaches the agent container.
+	gitURL, err := url.Parse("https://github.com")
+	if err != nil {
+		logger.Error("invalid GitHub git URL", "err", err)
+		os.Exit(1)
+	}
+
+	gitUsername := os.Getenv("GIT_AUTH_USERNAME")
+	if gitUsername == "" {
+		gitUsername = "openspec-agent"
+	}
+
+	gitProxy := &LoggingProxy{
+		proxy:      newReverseProxyWithPrefix(gitURL, gitPrefix),
+		token:      basicAuthValue(gitUsername, os.Getenv("GITHUB_TOKEN")),
+		authHeader: "Basic",
+		name:       "Git",
+		logger:     logger,
+	}
+
 	// Health check endpoint
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		logger.Info("request",
@@ -146,6 +199,9 @@ func main() {
 		llmProxy.ServeHTTP(w, r)
 	})
 
+	// Route git smart-HTTP requests to github.com
+	http.HandleFunc(gitPrefix+"/", gitProxy.ServeHTTP)
+
 	// Everything else goes to GitHub
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Skip health check
@@ -161,6 +217,7 @@ func main() {
 	logger.Info("llm api url", slog.String("url", os.Getenv("LLM_API_URL")))
 	logger.Info("llm api key", slog.String("key", maskToken(os.Getenv("LLM_API_KEY"))))
 	logger.Info("github token", slog.String("token", maskToken(os.Getenv("GITHUB_TOKEN"))))
+	logger.Info("git proxy", slog.String("url", "https://github.com"), slog.String("auth-user", gitUsername))
 
 	if err := http.ListenAndServe(":"+port, nil); err != nil {
 		logger.Error("server failed", "err", err)
