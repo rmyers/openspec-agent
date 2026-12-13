@@ -27,6 +27,7 @@
     "typescript": "^5.8.0"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "^1.10.0"
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "@fission-ai/openspec": "^2.2.0"
   }
 }

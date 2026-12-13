@@ -201,6 +201,7 @@ The agent is configured via environment variables:
 - `MAINTAINERS`: Comma-separated list of maintainer usernames
 - `POLL_INTERVAL`: Polling interval in milliseconds (default: 60000)
 - `PROXY_URL`: Proxy service endpoint
+- `MODEL_NAME`: Model ID served by the LLM endpoint (required for Pi SDK sessions)
 
 The Go proxy is configured via environment variables:
 - `PROXY_PORT`: Port to listen on (default: 8080)

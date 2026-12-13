@@ -129,7 +129,10 @@ func main() {
 		port = "8080"
 	}
 
-	// LLM API proxy
+	// LLM API proxy. The request path is forwarded verbatim to the LLM host:
+	// the SDK's base URL already carries the API path prefix (e.g. /v1), so
+	// joining LLM_API_URL's own path would double it (/v1/v1/...). Only the
+	// scheme and host of LLM_API_URL are used.
 	llmURL, err := url.Parse(os.Getenv("LLM_API_URL"))
 	if err != nil {
 		logger.Error("invalid LLM_API_URL", "err", err)
@@ -137,7 +140,7 @@ func main() {
 	}
 
 	llmProxy := &LoggingProxy{
-		proxy:      newReverseProxy(llmURL, ""),
+		proxy:      newReverseProxy(&url.URL{Scheme: llmURL.Scheme, Host: llmURL.Host}, ""),
 		token:      os.Getenv("LLM_API_KEY"),
 		authHeader: "Bearer",
 		name:       "LLM",
