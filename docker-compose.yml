@@ -7,10 +7,14 @@ services:
       dockerfile: Dockerfile
     container_name: openspec-agent
     environment:
-      - REPO_URL=${REPO_URL}
+      - GITHUB_OWNER=${GITHUB_OWNER}
+      - GITHUB_REPO=${GITHUB_REPO}
       - MAINTAINERS=${MAINTAINERS}
       - POLL_INTERVAL=${POLL_INTERVAL:-60000}
       - PROXY_URL=http://proxy:8080
+      # Non-secret placeholder: gh refuses to run without a token, but never
+      # sends it to non-github.com hosts. The proxy injects the real one.
+      - GH_TOKEN=proxy-injected
       - MODEL_NAME=${MODEL_NAME:-}
       - SMALL_MODEL_NAME=${SMALL_MODEL_NAME:-}
       - REPO_PATH=/app/repo

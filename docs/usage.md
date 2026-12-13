@@ -13,8 +13,9 @@ This guide explains how to set up and run the OpenSpec Agent.
 Create a `.env` file in the project root with the following variables:
 
 ```env
-# GitHub repository URL
-REPO_URL=https://github.com/your-org/your-repo
+# GitHub repository owner and name (all URLs are constructed from these)
+GITHUB_OWNER=your-org
+GITHUB_REPO=your-repo
 
 # Comma-separated list of maintainer usernames (who can trigger workflows)
 MAINTAINERS=alice,bob,carol
@@ -44,7 +45,8 @@ SMALL_MODEL_NAME=claude-haiku-4-5
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `REPO_URL` | Yes | - | GitHub repository URL to poll |
+| `GITHUB_OWNER` | Yes | - | GitHub repository owner |
+| `GITHUB_REPO` | Yes | - | GitHub repository name |
 | `MAINTAINERS` | Yes | - | Comma-separated list of authorized usernames |
 | `POLL_INTERVAL` | No | `60000` | Polling interval in milliseconds |
 | `PROXY_URL` | No | `http://proxy:8080` | Proxy service endpoint |
@@ -148,8 +150,9 @@ With `GITHUB_TOKEN` set, confirm git authenticates through the proxy:
 
 ```bash
 docker compose up -d
-# The entrypoint clones REPO_URL into /app/repo on start. Confirm it worked and
-# that git can reach GitHub through the proxy:
+# The entrypoint clones the repo (constructed from GITHUB_OWNER/GITHUB_REPO)
+# into /app/repo on start. Confirm it worked and that git can reach GitHub
+# through the proxy:
 docker compose exec agent git -C /app/repo remote -v
 docker compose exec agent git -C /app/repo ls-remote --exit-code origin HEAD
 ```
@@ -160,8 +163,24 @@ A successful `ls-remote` means the proxy injected a valid token and GitHub accep
 
 - The agent container runs as a non-root `nodejs` user (uid 1001).
 - `GIT_TERMINAL_PROMPT=0` is set, so git fails fast instead of hanging on a credential prompt.
-- On startup the entrypoint clones `REPO_URL` into `/app/repo` (the `repo-data` volume) if it is not already a git repo, and fetches on subsequent starts. If the clone fails, it retries up to 5 times and then exits so the container restart policy retries.
+- On startup the entrypoint constructs the clone URL from `GITHUB_OWNER`/`GITHUB_REPO` and clones it into `/app/repo` (the `repo-data` volume) if it is not already a git repo, and fetches on subsequent starts. If the clone fails, it retries up to 5 times and then exits so the container restart policy retries.
 - The entrypoint waits up to 15s for `http://proxy:8080/health` before cloning, so the proxy is ready.
+
+### GitHub API via Proxy (gh CLI)
+
+The agent also reaches the GitHub API through the proxy. `gh`'s high-level commands (`gh issue list`, `gh pr create`, ...) cannot be pointed at a custom base URL — `GH_HOST` forces HTTPS and enterprise API paths — so the agent calls `gh api` with full proxy URLs instead (e.g. `http://proxy:8080/repos/OWNER/REPO/issues`).
+
+- The agent container holds only a **non-secret placeholder** `GH_TOKEN` (`proxy-injected`): `gh` refuses to run without a token, but it never sends `GH_TOKEN` to non-github.com hosts, and the proxy injects the real `Authorization` header upstream anyway.
+- Requests travel as plain HTTP to the proxy on the Docker network, so no secret is required inside the agent container.
+- API requests carry the internal `X-Issue-Number` header, so the proxy logs them with issue attribution (same mechanism as LLM requests).
+
+Verify with:
+
+```bash
+docker compose exec agent gh api "http://proxy:8080/repos/OWNER/REPO" --jq .full_name
+```
+
+A successful response means the proxy injected a valid token and GitHub accepted it.
 
 ## Running the Agent
 
@@ -181,6 +200,27 @@ docker-compose down
 ```
 
 The agent container has no direct access to secrets. All credentials are injected by the proxy container.
+
+### Docker Volumes
+
+Two named volumes persist agent state across container restarts:
+
+- `repo-data` → `/app/repo` — the working git clone
+- `pi-sessions` → `/app/.pi/sessions` — per-issue Pi SDK sessions
+
+View their contents through the running container:
+
+```bash
+docker compose exec agent ls -la /app/repo
+docker compose exec agent ls -la /app/.pi/sessions
+```
+
+Or inspect them directly (volume names are prefixed with the compose project name):
+
+```bash
+docker run --rm -v openspec-agent_repo-data:/data alpine ls -la /data
+docker run --rm -v openspec-agent_pi-sessions:/data alpine ls -laR /data
+```
 
 ### Local Execution
 
@@ -233,9 +273,9 @@ This starts a local server at `http://localhost:3000` with live reload. The docu
 
 ### Agent fails to start
 
-**Error**: `REPO_URL environment variable is required` or `MAINTAINERS environment variable is required`
+**Error**: `GITHUB_OWNER environment variable is required`, `GITHUB_REPO environment variable is required`, or `MAINTAINERS environment variable is required`
 
-**Solution**: Ensure your `.env` file contains `REPO_URL` and `MAINTAINERS`.
+**Solution**: Ensure your `.env` file contains `GITHUB_OWNER`, `GITHUB_REPO`, and `MAINTAINERS`.
 
 ### Agent can't access GitHub
 

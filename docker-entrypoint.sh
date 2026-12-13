@@ -8,7 +8,8 @@
 # no ~/.ssh and no private key here for the SDK to read.
 
 REPO_PATH="${REPO_PATH:-/app/repo}"
-REPO_URL="${REPO_URL:-}"
+GITHUB_OWNER="${GITHUB_OWNER:-}"
+GITHUB_REPO="${GITHUB_REPO:-}"
 PROXY_URL="${PROXY_URL:-http://proxy:8080}"
 GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-OpenSpec Agent}"
 GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-agent@localhost}"
@@ -49,7 +50,10 @@ if command -v wget >/dev/null 2>&1; then
 fi
 
 # --- Working repo ----------------------------------------------------------
-if [ -n "$REPO_URL" ]; then
+# The clone URL is constructed from GITHUB_OWNER/GITHUB_REPO; the insteadOf
+# rewrite above routes it through the proxy, so no full URL is ever entered.
+if [ -n "$GITHUB_OWNER" ] && [ -n "$GITHUB_REPO" ]; then
+  REPO_URL="https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}.git"
   if [ ! -d "$REPO_PATH/.git" ]; then
     log "cloning $REPO_URL into $REPO_PATH"
     mkdir -p "$REPO_PATH"
@@ -69,7 +73,7 @@ if [ -n "$REPO_URL" ]; then
     git -C "$REPO_PATH" fetch --all --prune || log "warning: fetch failed"
   fi
 else
-  log "no REPO_URL set; skipping clone"
+  log "GITHUB_OWNER/GITHUB_REPO not set; skipping clone"
 fi
 
 log "starting: $*"

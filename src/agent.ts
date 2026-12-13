@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execSync, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -46,6 +46,25 @@ export function buildIssueAttributionHeaders(
   return { "X-Issue-Number": String(issueNumber) };
 }
 
+interface RestIssue {
+  number: number;
+  title: string;
+  body: string | null;
+  labels: { name: string }[];
+  pull_request?: unknown;
+}
+
+interface RestComment {
+  user: { login: string } | null;
+  body: string;
+  created_at: string;
+}
+
+interface RestPull {
+  node_id: string;
+  head: { ref: string };
+}
+
 export class Agent {
   private config: AgentConfig;
   private running = false;
@@ -81,14 +100,81 @@ export class Agent {
     }
   }
 
-  private async fetchIssues(): Promise<Issue[]> {
-    const labels = ["agent:propose", "agent:apply", "agent:archive"].join(",");
-    const cmd = `gh issue list --repo "${this.config.repoUrl}" --label "${labels}" --json number,title,body,labels,comments`;
-    const output = execSync(cmd, {
+  // ghApi invokes the gh CLI against the credential-injection proxy using a
+  // full URL. gh cannot be pointed at a custom base URL for its high-level
+  // commands, but `gh api` accepts absolute URLs over plain HTTP. gh refuses
+  // to run without any token, yet never sends GH_TOKEN to non-github.com
+  // hosts, so a placeholder satisfies the check while the proxy injects the
+  // real Authorization header upstream.
+  private ghApi(
+    path: string,
+    options: { method?: string; input?: unknown; issueNumber?: number } = {}
+  ): string {
+    const base = this.config.proxyUrl.replace(/\/+$/, "");
+    const args = ["api"];
+    if (options.method && options.method !== "GET") {
+      args.push("-X", options.method);
+    }
+    if (options.issueNumber !== undefined) {
+      args.push("-H", `X-Issue-Number: ${options.issueNumber}`);
+    }
+    if (options.input !== undefined) {
+      args.push("--input", "-");
+    }
+    args.push(`${base}${path}`);
+    return execFileSync("gh", args, {
       cwd: this.config.repoPath,
       encoding: "utf8",
+      input:
+        options.input !== undefined ? JSON.stringify(options.input) : undefined,
+      env: {
+        ...process.env,
+        GH_TOKEN: process.env.GH_TOKEN || "proxy-injected",
+        GH_NO_UPDATE_NOTIFIER: "1",
+        GH_PROMPT_DISABLED: "1",
+      },
     });
-    return JSON.parse(output);
+  }
+
+  private async fetchIssues(): Promise<Issue[]> {
+    const listing = JSON.parse(
+      this.ghApi(
+        `/repos/${this.config.githubOwner}/${this.config.githubRepo}/issues?state=open&per_page=100`
+      )
+    ) as RestIssue[];
+
+    const issues: Issue[] = [];
+    for (const item of listing) {
+      if (item.pull_request !== undefined) {
+        continue;
+      }
+      const issue: Issue = {
+        number: item.number,
+        title: item.title,
+        body: item.body ?? "",
+        labels: item.labels.map((label) => label.name),
+        comments: [],
+      };
+      if (issue.labels.some((label) => label.startsWith("agent:"))) {
+        issue.comments = this.fetchComments(issue.number);
+      }
+      issues.push(issue);
+    }
+    return issues;
+  }
+
+  private fetchComments(issueNumber: number): Comment[] {
+    const comments = JSON.parse(
+      this.ghApi(
+        `/repos/${this.config.githubOwner}/${this.config.githubRepo}/issues/${issueNumber}/comments`,
+        { issueNumber }
+      )
+    ) as RestComment[];
+    return comments.map((comment) => ({
+      author: comment.user?.login ?? "",
+      body: comment.body,
+      createdAt: comment.created_at,
+    }));
   }
 
   private filterByMaintainer(issues: Issue[]): Issue[] {
@@ -153,11 +239,14 @@ export class Agent {
   }
 
   private async commentOnIssue(issue: Issue, body: string): Promise<void> {
-    const cmd = `gh issue comment ${issue.number} --repo "${this.config.repoUrl}" --body "${body}"`;
-    execSync(cmd, {
-      cwd: this.config.repoPath,
-      encoding: "utf8",
-    });
+    this.ghApi(
+      `/repos/${this.config.githubOwner}/${this.config.githubRepo}/issues/${issue.number}/comments`,
+      {
+        method: "POST",
+        input: { body },
+        issueNumber: issue.number,
+      }
+    );
     console.log(`Commented on issue #${issue.number}`);
   }
 
@@ -177,13 +266,27 @@ export class Agent {
 
     const branchName = `issue-${issue.number}`;
 
-    // Mark PR as ready (remove draft status)
-    const cmd = `gh pr ready --repo "${this.config.repoUrl}"`;
-
     try {
-      execSync(cmd, {
-        cwd: this.config.repoPath,
-        encoding: "utf8",
+      const pulls = JSON.parse(
+        this.ghApi(
+          `/repos/${this.config.githubOwner}/${this.config.githubRepo}/pulls?state=open&per_page=100`,
+          { issueNumber: issue.number }
+        )
+      ) as RestPull[];
+      const pr = pulls.find((candidate) => candidate.head.ref === branchName);
+      if (!pr) {
+        console.log(`No open PR found for branch ${branchName}`);
+        return;
+      }
+
+      this.ghApi("/graphql", {
+        method: "POST",
+        input: {
+          query:
+            "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }",
+          variables: { id: pr.node_id },
+        },
+        issueNumber: issue.number,
       });
       console.log(`Marked PR for issue #${issue.number} as ready`);
 
@@ -440,13 +543,22 @@ export class Agent {
 
   private async createDraftPR(issue: Issue): Promise<void> {
     const branchName = `issue-${issue.number}`;
-    const cmd = `gh pr create --draft --title "Apply: issue #${issue.number}" --body "Resolves #${issue.number}" --base main --head ${branchName} --repo "${this.config.repoUrl}"`;
 
     try {
-      execSync(cmd, {
-        cwd: this.config.repoPath,
-        encoding: "utf8",
-      });
+      this.ghApi(
+        `/repos/${this.config.githubOwner}/${this.config.githubRepo}/pulls`,
+        {
+          method: "POST",
+          input: {
+            title: `Apply: issue #${issue.number}`,
+            body: `Resolves #${issue.number}`,
+            head: branchName,
+            base: "main",
+            draft: true,
+          },
+          issueNumber: issue.number,
+        }
+      );
       console.log(`Created draft PR for issue #${issue.number}`);
     } catch (err) {
       // PR might already exist, that's okay
@@ -546,7 +658,8 @@ export class Agent {
 export function createAgent(config?: Partial<AgentConfig>): Agent {
   const defaultConfig: AgentConfig = {
     repoPath: process.cwd(),
-    repoUrl: "",
+    githubOwner: "",
+    githubRepo: "",
     maintainers: [],
     sessionsDir: ".pi/sessions",
     pollIntervalMs: 60_000,

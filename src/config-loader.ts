@@ -1,9 +1,14 @@
 import { AgentConfig } from "./config.js";
 
 export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
-  const repoUrl = env.REPO_URL;
-  if (!repoUrl) {
-    throw new Error("REPO_URL environment variable is required");
+  const githubOwner = env.GITHUB_OWNER;
+  if (!githubOwner) {
+    throw new Error("GITHUB_OWNER environment variable is required");
+  }
+
+  const githubRepo = env.GITHUB_REPO;
+  if (!githubRepo) {
+    throw new Error("GITHUB_REPO environment variable is required");
   }
 
   const maintainersStr = env.MAINTAINERS;
@@ -26,7 +31,8 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
 
   return {
     repoPath,
-    repoUrl,
+    githubOwner,
+    githubRepo,
     maintainers,
     sessionsDir,
     pollIntervalMs,

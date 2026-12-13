@@ -5,7 +5,8 @@ import { Agent } from "../agent.js";
 describe("Integration Tests", () => {
   const mockConfig = {
     repoPath: "/tmp/test-repo",
-    repoUrl: "https://github.com/test/test-repo",
+    githubOwner: "test",
+    githubRepo: "test-repo",
     maintainers: ["alice", "bob"],
     sessionsDir: ".pi/sessions",
     pollIntervalMs: 1000,
