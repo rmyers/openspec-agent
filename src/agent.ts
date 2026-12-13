@@ -65,6 +65,12 @@ interface RestPull {
   head: { ref: string };
 }
 
+// Pi SDK sessions reach the LLM through the credential-injection proxy, which
+// overwrites the Authorization header with the real key. The placeholder key
+// only satisfies the SDK's auth check; no LLM secret enters this container.
+const LLM_PROVIDER_ID = "openspec-proxy";
+const LLM_API_KEY_PLACEHOLDER = "proxy-injected";
+
 export class Agent {
   private config: AgentConfig;
   private running = false;
@@ -423,6 +429,43 @@ export class Agent {
     return loader;
   }
 
+  // createModelRuntime builds a ModelRuntime whose only provider points at the
+  // LLM proxy: requests go to ${proxyUrl}/v1 carrying a placeholder API key
+  // that the proxy replaces with the real LLM_API_KEY. MODEL_NAME selects the
+  // model served by that endpoint.
+  private async createModelRuntime() {
+    if (!this.config.modelName) {
+      throw new Error(
+        "MODEL_NAME environment variable is required to run Pi SDK sessions"
+      );
+    }
+    const runtime = await ModelRuntime.create();
+    runtime.registerProvider(LLM_PROVIDER_ID, {
+      name: "OpenSpec Proxy LLM",
+      baseUrl: `${this.config.proxyUrl.replace(/\/+$/, "")}/v1`,
+      apiKey: LLM_API_KEY_PLACEHOLDER,
+      api: "openai-completions",
+      models: [
+        {
+          id: this.config.modelName,
+          name: this.config.modelName,
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 128_000,
+          maxTokens: 8_192,
+        },
+      ],
+    });
+    const model = runtime.getModel(LLM_PROVIDER_ID, this.config.modelName);
+    if (!model) {
+      throw new Error(
+        `Registered model ${this.config.modelName} was not found in the proxy provider`
+      );
+    }
+    return { runtime, model };
+  }
+
   private async createSessionForIssue(issue: Issue): Promise<void> {
     const sessionDir = join(this.config.sessionsDir, String(issue.number));
 
@@ -435,10 +478,8 @@ export class Agent {
     // Create Pi SDK session with persistent storage
     const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
 
-    // Configure model runtime to use proxy endpoint
-    const modelRuntime = await ModelRuntime.create({
-      catalogBaseUrl: this.config.proxyUrl,
-    });
+    // Configure model runtime with the proxy-backed LLM provider
+    const { runtime: modelRuntime, model } = await this.createModelRuntime();
 
     const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
     const { session } = await createAgentSession({
@@ -446,6 +487,7 @@ export class Agent {
       sessionManager,
       modelRuntime,
       resourceLoader,
+      model,
     });
 
     console.log(`Created Pi session for issue #${issue.number}`);
@@ -466,10 +508,8 @@ export class Agent {
     // Create Pi SDK session with persistent storage
     const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
 
-    // Configure model runtime to use proxy endpoint
-    const modelRuntime = await ModelRuntime.create({
-      catalogBaseUrl: this.config.proxyUrl,
-    });
+    // Configure model runtime with the proxy-backed LLM provider
+    const { runtime: modelRuntime, model } = await this.createModelRuntime();
 
     const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
     const { session } = await createAgentSession({
@@ -477,6 +517,7 @@ export class Agent {
       sessionManager,
       modelRuntime,
       resourceLoader,
+      model,
     });
 
     console.log(`Running propose workflow for issue #${issue.number}`);
@@ -509,10 +550,8 @@ export class Agent {
     // Create Pi SDK session with persistent storage
     const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
 
-    // Configure model runtime to use proxy endpoint
-    const modelRuntime = await ModelRuntime.create({
-      catalogBaseUrl: this.config.proxyUrl,
-    });
+    // Configure model runtime with the proxy-backed LLM provider
+    const { runtime: modelRuntime, model } = await this.createModelRuntime();
 
     const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
     const { session } = await createAgentSession({
@@ -520,6 +559,7 @@ export class Agent {
       sessionManager,
       modelRuntime,
       resourceLoader,
+      model,
     });
 
     console.log(`Running apply workflow for issue #${issue.number}`);
@@ -577,10 +617,8 @@ export class Agent {
     // Create Pi SDK session with persistent storage
     const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
 
-    // Configure model runtime to use proxy endpoint
-    const modelRuntime = await ModelRuntime.create({
-      catalogBaseUrl: this.config.proxyUrl,
-    });
+    // Configure model runtime with the proxy-backed LLM provider
+    const { runtime: modelRuntime, model } = await this.createModelRuntime();
 
     const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
     const { session } = await createAgentSession({
@@ -588,6 +626,7 @@ export class Agent {
       sessionManager,
       modelRuntime,
       resourceLoader,
+      model,
     });
 
     console.log(`Running archive workflow for issue #${issue.number}`);

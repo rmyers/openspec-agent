@@ -29,10 +29,14 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 # Change ownership
-RUN mkdir -p /app/repo && chown -R nodejs:nodejs /app
+# Create the session directory in the image so a fresh named volume inherits
+# nodejs ownership (Docker creates mount points it doesn't find as root).
+RUN mkdir -p /app/repo /app/.pi/sessions && chown -R nodejs:nodejs /app
 USER nodejs
 WORKDIR /app
 ENV HOME=/home/nodejs
+# openspec is a runtime dependency; expose its bin to the agent and Pi sessions
+ENV PATH="/app/node_modules/.bin:$PATH"
 
 # Expose port (if needed for agent)
 EXPOSE 3000

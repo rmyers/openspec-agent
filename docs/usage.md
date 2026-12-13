@@ -36,7 +36,7 @@ GITHUB_TOKEN=your-github-token
 # Optional username for git Basic auth (GitHub ignores it for PAT auth)
 GIT_AUTH_USERNAME=
 
-# Model selection (used by the agent for various tasks)
+# Model selection (MODEL_NAME is required; sessions run through the LLM proxy)
 MODEL_NAME=claude-sonnet-4-5
 SMALL_MODEL_NAME=claude-haiku-4-5
 ```
@@ -54,19 +54,19 @@ SMALL_MODEL_NAME=claude-haiku-4-5
 | `LLM_API_KEY` | Yes* | - | LLM provider API key (*proxy only) |
 | `GITHUB_TOKEN` | Yes* | - | GitHub personal access token (*proxy only) |
 | `GIT_AUTH_USERNAME` | No | `openspec-agent` | Username for git Basic auth (*proxy only; ignored by GitHub for PATs) |
-| `MODEL_NAME` | No | SDK/proxy default | Primary model for implementation/apply tasks |
-| `SMALL_MODEL_NAME` | No | SDK/proxy default | Smaller model for triage/classification tasks |
+| `MODEL_NAME` | Yes | - | Model ID served by the LLM endpoint (used for Pi SDK sessions) |
+| `SMALL_MODEL_NAME` | No | - | Smaller model for triage/classification tasks (not used yet) |
 
 *Required for proxy container, not for agent container.
 
 ## Model Selection
 
-The agent reads two optional model variables from the environment:
+The agent reads two model variables from the environment:
 
-- `MODEL_NAME` — the primary model used for implementation/apply work.
-- `SMALL_MODEL_NAME` — a smaller, cheaper model intended for lightweight tasks.
+- `MODEL_NAME` — **required**. The model ID served by the LLM endpoint; Pi SDK sessions run with this model through the proxy.
+- `SMALL_MODEL_NAME` — a smaller, cheaper model intended for lightweight tasks (optional; triage routing is not implemented yet).
 
-The planned use is a **triage step**: a session first runs with `SMALL_MODEL_NAME` to inspect an issue/branch and decide how it should be processed, then hands off to `MODEL_NAME` for the actual work. This routing is not implemented yet — the variables are plumbed through `AgentConfig` (`config.modelName`, `config.smallModelName`) and are ready to be resolved into Pi SDK `Model` objects when the triage/task-routing work is built. Until then, sessions use the SDK/proxy default model.
+Sessions register a single `openspec-proxy` provider pointing at `${PROXY_URL}/v1` with a placeholder API key; the proxy replaces it with the real `LLM_API_KEY`, so no LLM secret enters the agent container. The planned **triage step** — running `SMALL_MODEL_NAME` first to decide how to process an issue/branch, then handing off to `MODEL_NAME` — is not implemented yet; the variable is plumbed through `AgentConfig` (`config.smallModelName`) and ready to be resolved into a Pi SDK `Model` when that work is built.
 
 ## GitHub Setup
 
@@ -88,6 +88,8 @@ Best for testing and single-repository setups.
      - **Pull requests**: Read and write (create and manage PRs)
 4. Click **Generate token** and copy it
 5. Set `GITHUB_TOKEN` in your `.env` file
+
+   > **Warning:** Fine-grained PATs only grant write access to repositories **owned by the token's resource owner**. If the token's account is merely a *collaborator* on the target repository (e.g. the repo belongs to another user), writes fail with `403 Resource not accessible by personal access token` — reads of public repositories still work, which makes this easy to misdiagnose. In that case use a **classic PAT** with the `repo` scope from the token's account (classic tokens honor collaborator invitations), or a GitHub App (Option 2). See [GitHub's fine-grained PAT limitations](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#fine-grained-personal-access-tokens-limitations).
 
 ### Option 2: GitHub App (Production)
 
