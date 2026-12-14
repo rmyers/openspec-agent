@@ -9,6 +9,7 @@ import {
   buildStatusCommitMessage,
   buildPushCommand,
   createAttributionExtensionFactory,
+  parseAgentStatusTag,
 } from "../agent.js";
 
 // Load .env file for tests
@@ -194,6 +195,26 @@ describe("buildStatusCommitMessage", () => {
 describe("buildPushCommand", () => {
   it("pushes the branch with upstream tracking", () => {
     assert.strictEqual(buildPushCommand("issue-42"), "git push -u origin issue-42");
+  });
+});
+
+describe("parseAgentStatusTag", () => {
+  it("parses a plain status tag from a commit message", () => {
+    assert.deepStrictEqual(parseAgentStatusTag("agent-status: proposed"), {
+      status: "proposed",
+      taskNumber: undefined,
+    });
+  });
+
+  it("parses a task number from an applied-task tag", () => {
+    assert.deepStrictEqual(
+      parseAgentStatusTag("agent-status: applied-task-3"),
+      { status: "applied-task", taskNumber: 3 }
+    );
+  });
+
+  it("returns null when the message has no tag", () => {
+    assert.strictEqual(parseAgentStatusTag("just a commit message"), null);
   });
 });
 

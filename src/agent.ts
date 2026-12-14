@@ -18,6 +18,7 @@ import {
   MANAGER_CYCLE_INSTRUCTION,
   MANAGER_TOOL_NAMES,
   resolveManagerModelName,
+  type BranchState,
   type ManagerToolDeps,
   type WorkerSession,
 } from "./manager.js";
@@ -159,6 +160,18 @@ export function buildPushCommand(branchName: string): string {
   return `git push -u origin ${branchName}`;
 }
 
+// parseAgentStatusTag extracts the agent-status checkpoint from a commit
+// message. Kept pure so it can be unit-tested without git.
+export function parseAgentStatusTag(commitMessage: string): StateInfo | null {
+  const match = commitMessage.match(/agent-status:\s*([a-z-]+?)(?:-(\d+))?(?:\s|$)/);
+  if (!match) {
+    return null;
+  }
+  const status = match[1] as AgentStatus;
+  const taskNumber = match[2] ? parseInt(match[2], 10) : undefined;
+  return { status, taskNumber };
+}
+
 export class Agent {
   private config: AgentConfig;
   private running = false;
@@ -193,7 +206,38 @@ export class Agent {
     const path = memoryFilePath(this.config.sessionsDir);
     seedMemoryFile(path);
     const memory = readMemoryFile(path);
-    await this.runManagerCycle(filteredIssues, agentLogin, memory);
+    const branchStates: Record<number, BranchState> = {};
+    for (const issue of filteredIssues) {
+      if (issue.labels.some((label) => label.startsWith("agent:"))) {
+        branchStates[issue.number] = this.readBranchState(issue.number);
+      }
+    }
+    await this.runManagerCycle(filteredIssues, agentLogin, memory, branchStates);
+  }
+
+  // readBranchState reports whether an issue branch exists and its latest
+  // agent-status checkpoint, so the manager can reconstruct memory after loss
+  // without running git itself.
+  private readBranchState(issueNumber: number): BranchState {
+    const branchName = `issue-${issueNumber}`;
+    for (const ref of [branchName, `origin/${branchName}`]) {
+      try {
+        const output = execSync(`git log -1 --format=%s ${ref}`, {
+          cwd: this.config.repoPath,
+          encoding: "utf8",
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        const state = parseAgentStatusTag(output);
+        return {
+          exists: true,
+          lastStatus: state ? state.status : null,
+          taskNumber: state?.taskNumber,
+        };
+      } catch {
+        // Try the next ref.
+      }
+    }
+    return { exists: false, lastStatus: null };
   }
 
   // resolveAgentLogin fetches the agent's own GitHub account once per process
@@ -213,13 +257,15 @@ export class Agent {
   private async runManagerCycle(
     issues: Issue[],
     agentLogin: string,
-    memory: string | null
+    memory: string | null,
+    branchStates: Record<number, BranchState>
   ): Promise<void> {
     const snapshot = buildSnapshot({
       issues,
       maintainers: this.config.maintainers,
       agentLogin,
       memory,
+      branchStates,
     });
     const systemPrompt = buildManagerSystemPrompt({
       snapshot,
@@ -385,6 +431,11 @@ export class Agent {
   // Expose for testing
   testIsMaintainer(author: string): boolean {
     return this.isMaintainer(author);
+  }
+
+  // Expose for testing: run a single poll cycle without the interval loop.
+  async testPollOnce(): Promise<void> {
+    await this.pollOnce();
   }
 
   private postComment(issueNumber: number, body: string): void {

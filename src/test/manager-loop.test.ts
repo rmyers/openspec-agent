@@ -1,0 +1,85 @@
+import { describe, it } from "node:test";
+import assert from "node:assert";
+import { readFileSync } from "node:fs";
+import { Agent } from "../agent.js";
+import { memoryFilePath } from "../memory.js";
+import { TestHarness } from "./harness.js";
+
+function issueFixture(overrides: Record<string, unknown> = {}): unknown {
+  return {
+    number: 42,
+    title: "Add feature X",
+    body: "Please add feature X.",
+    user: { login: "alice" },
+    labels: [{ name: "agent:propose" }],
+    ...overrides,
+  };
+}
+
+function commentFixture(author: string, body: string, createdAt: string): unknown {
+  return { user: { login: author }, body, created_at: createdAt };
+}
+
+describe("Manager loop integration", () => {
+  it("reconstructs memory after loss and takes no duplicate action", async () => {
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [
+        commentFixture(
+          "openspec-bot",
+          "Proposal posted: add feature X with tasks 1-3.",
+          "2026-12-01T10:00:00Z"
+        ),
+      ];
+      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.managerTurns = [
+        {
+          name: "update_memory",
+          args: {
+            issue_number: 42,
+            section:
+              "- phase: propose\n" +
+              "- labels: agent:propose\n" +
+              "- last-processed-comment: none\n" +
+              "- pending: none\n" +
+              "- last-error: none\n" +
+              "- notes: reconstructed from branch state (agent-status: proposed)",
+          },
+        },
+        {
+          text: "Reconstructed memory for issue 42; proposal already posted and no new maintainer feedback. No action.",
+        },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.ok(managerRequests[0], "manager session should have run");
+      assert.match(
+        managerRequests[0].systemPrompt,
+        /"lastStatus": "proposed"/,
+        "snapshot should carry the branch checkpoint for reconstruction"
+      );
+      assert.deepStrictEqual(
+        await harness.postedComments(),
+        [],
+        "reconstruction must not re-post the proposal comment"
+      );
+      assert.deepStrictEqual(
+        await harness.workerRequests(),
+        [],
+        "reconstruction must not re-delegate proposal work"
+      );
+
+      const memory = readFileSync(memoryFilePath(harness.sessionsDir), "utf8");
+      assert.match(memory, /## issue-42/);
+      assert.match(memory, /reconstructed/i);
+    } finally {
+      await harness.close();
+    }
+  });
+});

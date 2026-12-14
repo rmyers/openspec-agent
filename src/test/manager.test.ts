@@ -631,6 +631,35 @@ describe("buildSnapshot", () => {
 
     assert.strictEqual(snapshot.memory, "## issue-42\n- phase: propose");
   });
+
+  it("includes branch state per issue for reconstruction", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+      branchStates: { 42: { exists: true, lastStatus: "proposed" } },
+    });
+
+    assert.deepStrictEqual(snapshot.issues[0].branchState, {
+      exists: true,
+      lastStatus: "proposed",
+    });
+  });
+
+  it("defaults branch state when none is provided", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.deepStrictEqual(snapshot.issues[0].branchState, {
+      exists: false,
+      lastStatus: null,
+    });
+  });
 });
 
 describe("buildManagerSystemPrompt", () => {
@@ -673,6 +702,7 @@ describe("buildManagerSystemPrompt", () => {
   it("includes the reconstruct-on-loss instruction", () => {
     assert.match(prompt, /Reconstructing memory after loss/);
     assert.match(prompt, /agent-status/);
+    assert.match(prompt, /branchState/);
   });
 
   it("embeds the snapshot state", () => {
