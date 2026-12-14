@@ -16,6 +16,7 @@ export interface Issue {
   number: number;
   title: string;
   body: string;
+  author: string;
   labels: string[];
   comments: Comment[];
 }
@@ -64,6 +65,7 @@ interface RestIssue {
   number: number;
   title: string;
   body: string | null;
+  user?: { login: string } | null;
   labels: { name: string }[];
   pull_request?: unknown;
 }
@@ -224,6 +226,7 @@ export class Agent {
         number: item.number,
         title: item.title,
         body: item.body ?? "",
+        author: item.user?.login ?? "",
         labels: item.labels.map((label) => label.name),
         comments: [],
       };

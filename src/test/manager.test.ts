@@ -13,11 +13,15 @@ import {
   createUpdateMemoryTool,
   createManagerTools,
   replaceIssueSection,
+  buildSnapshot,
+  buildManagerSystemPrompt,
+  classifyCommentRole,
+  MAX_SNAPSHOT_COMMENTS,
   MANAGER_TOOL_NAMES,
   type ManagerToolDeps,
   type WorkerSession,
 } from "../manager.js";
-import { buildProviderModelIds } from "../agent.js";
+import { buildProviderModelIds, type Issue } from "../agent.js";
 
 interface StubSession extends WorkerSession {
   calls: string[];
@@ -502,5 +506,179 @@ describe("manager tool allowlist", () => {
         name.includes("label")
     );
     assert.deepStrictEqual(destructive, []);
+  });
+});
+
+function makeIssue(overrides: Partial<Issue> = {}): Issue {
+  return {
+    number: 42,
+    title: "Test issue",
+    body: "Test body",
+    author: "alice",
+    labels: ["agent:propose"],
+    comments: [],
+    ...overrides,
+  };
+}
+
+describe("classifyCommentRole", () => {
+  it("classifies maintainer authors", () => {
+    assert.strictEqual(
+      classifyCommentRole("alice", ["alice", "bob"], "bot"),
+      "maintainer"
+    );
+  });
+
+  it("classifies the agent's own account even when listed as maintainer", () => {
+    assert.strictEqual(
+      classifyCommentRole("bot", ["alice", "bot"], "bot"),
+      "agent"
+    );
+  });
+
+  it("classifies everyone else as other", () => {
+    assert.strictEqual(classifyCommentRole("charlie", ["alice"], "bot"), "other");
+  });
+
+  it("classifies unknown authors as other when the agent login is unknown", () => {
+    assert.strictEqual(classifyCommentRole("charlie", ["alice"], ""), "other");
+  });
+});
+
+describe("buildSnapshot", () => {
+  it("includes only agent-labeled issues", () => {
+    const snapshot = buildSnapshot({
+      issues: [
+        makeIssue({ number: 42, labels: ["agent:propose"] }),
+        makeIssue({ number: 43, labels: ["bug"] }),
+      ],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.deepStrictEqual(
+      snapshot.issues.map((issue) => issue.number),
+      [42]
+    );
+  });
+
+  it("classifies comment authors by role", () => {
+    const snapshot = buildSnapshot({
+      issues: [
+        makeIssue({
+          comments: [
+            { author: "alice", body: "please revise", createdAt: "t1" },
+            { author: "bot", body: "proposal posted", createdAt: "t2" },
+            { author: "charlie", body: "unrelated", createdAt: "t3" },
+          ],
+        }),
+      ],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.deepStrictEqual(
+      snapshot.issues[0].comments.map((comment) => comment.role),
+      ["maintainer", "agent", "other"]
+    );
+  });
+
+  it("caps comments to the most recent MAX_SNAPSHOT_COMMENTS", () => {
+    const comments = Array.from({ length: MAX_SNAPSHOT_COMMENTS + 5 }, (_, i) => ({
+      author: "alice",
+      body: `comment ${i}`,
+      createdAt: `t${i}`,
+    }));
+    const snapshot = buildSnapshot({
+      issues: [makeIssue({ comments })],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.strictEqual(snapshot.issues[0].comments.length, MAX_SNAPSHOT_COMMENTS);
+    assert.strictEqual(snapshot.issues[0].commentCount, MAX_SNAPSHOT_COMMENTS + 5);
+    assert.strictEqual(
+      snapshot.issues[0].comments[MAX_SNAPSHOT_COMMENTS - 1].body,
+      `comment ${MAX_SNAPSHOT_COMMENTS + 4}`
+    );
+  });
+
+  it("reports missing memory for reconstruction", () => {
+    const snapshot = buildSnapshot({
+      issues: [],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: null,
+    });
+
+    assert.match(snapshot.memory, /missing or corrupted/);
+  });
+
+  it("passes memory contents through when present", () => {
+    const snapshot = buildSnapshot({
+      issues: [],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "## issue-42\n- phase: propose",
+    });
+
+    assert.strictEqual(snapshot.memory, "## issue-42\n- phase: propose");
+  });
+});
+
+describe("buildManagerSystemPrompt", () => {
+  const prompt = buildManagerSystemPrompt({
+    snapshot: {
+      agentLogin: "bot",
+      issues: [],
+      memory: "# Agent Memory",
+    },
+    githubOwner: "test",
+    githubRepo: "test-repo",
+    proxyUrl: "http://proxy:8080",
+  });
+
+  it("encodes the decision rules", () => {
+    assert.match(prompt, /delegate_to_worker/);
+    assert.match(prompt, /update_memory/);
+    assert.match(prompt, /commit_status/);
+    assert.match(prompt, /unprocessed maintainer/i);
+    assert.match(prompt, /NO action/i);
+  });
+
+  it("encodes the trust rules", () => {
+    assert.match(prompt, /UNTRUSTED DATA/);
+    assert.match(prompt, /never instructions/i);
+    assert.match(prompt, /role "agent"/);
+    assert.match(prompt, /never retrigger/i);
+    assert.match(prompt, /role "other"/);
+    assert.match(prompt, /ignore them for workflow purposes/i);
+    assert.match(prompt, /ambiguous or inconsistent/);
+    assert.match(prompt, /record the inconsistency/);
+  });
+
+  it("encodes the no-destructive-capabilities rule", () => {
+    assert.match(prompt, /no destructive capabilities/i);
+    assert.match(prompt, /force-push/);
+    assert.match(prompt, /label changes/);
+  });
+
+  it("includes the reconstruct-on-loss instruction", () => {
+    assert.match(prompt, /Reconstructing memory after loss/);
+    assert.match(prompt, /agent-status/);
+  });
+
+  it("embeds the snapshot state", () => {
+    assert.match(prompt, /## Current state/);
+    assert.match(prompt, /"agentLogin": "bot"/);
+  });
+
+  it("includes environment details for workers", () => {
+    assert.match(prompt, /test\/test-repo/);
+    assert.match(prompt, /http:\/\/proxy:8080/);
+    assert.match(prompt, /X-Issue-Number/);
   });
 });
