@@ -47,6 +47,19 @@ export function buildIssueAttributionHeaders(
   return { "X-Issue-Number": String(issueNumber) };
 }
 
+// createAttributionExtensionFactory builds the inline extension that tags every
+// provider request of a worker session with the issue's attribution header.
+// Kept pure so it can be unit-tested without the SDK.
+export function createAttributionExtensionFactory(
+  issueNumber: number
+): ExtensionFactory {
+  return (pi) => {
+    pi.on("before_provider_headers", (event) => {
+      Object.assign(event.headers, buildIssueAttributionHeaders(issueNumber));
+    });
+  };
+}
+
 interface RestIssue {
   number: number;
   title: string;
@@ -457,11 +470,7 @@ export class Agent {
   // Builds an inline extension that tags every provider request of the
   // session with the issue's attribution header.
   private createIssueAttributionExtension(issueNumber: number): ExtensionFactory {
-    return (pi) => {
-      pi.on("before_provider_headers", (event) => {
-        Object.assign(event.headers, buildIssueAttributionHeaders(issueNumber));
-      });
-    };
+    return createAttributionExtensionFactory(issueNumber);
   }
 
   // Creates a resource loader carrying the issue-attribution extension so the

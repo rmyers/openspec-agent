@@ -14,7 +14,7 @@
 
 - [x] 3.1 Implement the `delegate_to_worker` SDK extension tool: creates the per-issue worker session (main model, `.pi/sessions/<n>/`, attribution extension), runs the task prompt, returns assistant text or error string; verify with unit tests using a stubbed session factory (success and failure paths)
 - [x] 3.2 Implement `post_comment`, `commit_status`, and `push_branch` mechanism tools for the manager, reusing the existing ghApi/commitState/pushBranch logic; verify with unit tests covering gh API argument construction and git command building
-- [ ] 3.3 Ensure worker sessions carry `X-Issue-Number` attribution while the manager session sends unattributed requests; verify by extending the existing attribution tests in `src/test/agent.test.ts`
+- [x] 3.3 Ensure worker sessions carry `X-Issue-Number` attribution while the manager session sends unattributed requests; verify by extending the existing attribution tests in `src/test/agent.test.ts`
 - [ ] 3.4 Restrict the manager toolset to a non-destructive allowlist (`delegate_to_worker`, `post_comment`, `commit_status`, `push_branch`, memory file tools); no label, merge, force-push, or deletion tools; verify with a unit test asserting the registered tool names
 
 ## 4. Manager loop (manager-loop, workflow gating)

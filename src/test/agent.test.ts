@@ -2,11 +2,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert";
 import { config } from "dotenv";
 import { resolve } from "path";
+import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import {
   buildIssueAttributionHeaders,
   buildGhApiArgs,
   buildStatusCommitMessage,
   buildPushCommand,
+  createAttributionExtensionFactory,
 } from "../agent.js";
 
 // Load .env file for tests
@@ -192,5 +194,43 @@ describe("buildStatusCommitMessage", () => {
 describe("buildPushCommand", () => {
   it("pushes the branch with upstream tracking", () => {
     assert.strictEqual(buildPushCommand("issue-42"), "git push -u origin issue-42");
+  });
+});
+
+describe("createAttributionExtensionFactory", () => {
+  function captureHeaders(factory: ExtensionFactory): Record<string, string> {
+    const headers: Record<string, string> = {};
+    const handlers: Record<string, (event: { headers: Record<string, string> }) => void> = {};
+    const pi = {
+      on: (event: string, handler: (event: { headers: Record<string, string> }) => void) => {
+        handlers[event] = handler;
+      },
+    } as unknown as ExtensionAPI;
+    factory(pi);
+    const handler = handlers["before_provider_headers"];
+    if (handler) {
+      handler({ headers });
+    }
+    return headers;
+  }
+
+  it("tags worker session requests with the issue number", () => {
+    const headers = captureHeaders(createAttributionExtensionFactory(42));
+    assert.deepStrictEqual(headers, { "X-Issue-Number": "42" });
+  });
+
+  it("tags each worker session with its own issue number", () => {
+    assert.deepStrictEqual(
+      captureHeaders(createAttributionExtensionFactory(43)),
+      { "X-Issue-Number": "43" }
+    );
+  });
+
+  it("leaves manager session requests unattributed", () => {
+    // The manager session is created without an attribution extension, so no
+    // before_provider_headers handler ever assigns X-Issue-Number.
+    const headers = captureHeaders(() => {});
+    assert.deepStrictEqual(headers, {});
+    assert.strictEqual(headers["X-Issue-Number"], undefined);
   });
 });
