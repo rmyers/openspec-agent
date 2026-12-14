@@ -353,6 +353,7 @@ export class Agent {
       githubRepo: this.config.githubRepo,
       proxyUrl: this.config.proxyUrl,
       memoryPath: resolve(memoryFilePath(this.config.sessionsDir)),
+      evidencePath: resolve(evidenceFilePath(this.config.sessionsDir)),
     });
 
     const { runtime, managerModel } = await this.createModelRuntime();
