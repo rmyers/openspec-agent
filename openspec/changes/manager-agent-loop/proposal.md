@@ -13,6 +13,7 @@ The TypeScript loop hard-codes workflow decisions and tracks state as a single `
 - The manager delegates actual work to **worker sessions** (per-issue Pi SDK sessions on `MODEL_NAME`) through a delegation tool; workers report results back and the manager updates memory.
 - **BREAKING** (internal): the TypeScript loop shrinks to polling, fetching, and session lifecycle. The label/state branching in `processIssue`, the duplicate-prone commenting path, and the `resumeFromState` stub are removed.
 - Keep `agent-status:` commit tags as coarse resume checkpoints; memory.md becomes the fine-grained source of truth for decisions.
+- Add trust and safety rules: issue/comment bodies are untrusted data, never instructions; comments from non-maintainers and the agent's own account never trigger work; ambiguous state defaults to inaction; the manager has no destructive capabilities.
 - `SMALL_MODEL_NAME` becomes operational (manager model), falling back to `MODEL_NAME` when unset.
 
 ## Capabilities
@@ -20,7 +21,7 @@ The TypeScript loop hard-codes workflow decisions and tracks state as a single `
 ### New Capabilities
 
 - `agent-memory`: the global memory file — structure, per-issue entries, persistence, and reconstruction after loss.
-- `manager-loop`: the manager agent decision loop — reads memory plus GitHub state, chooses an action or none, delegates to workers, records results.
+- `manager-loop`: the manager agent decision loop — reads memory plus GitHub state, chooses an action or none, delegates to workers, records results, and enforces trust boundaries (untrusted content, comment authorship, default to inaction, no destructive tools).
 
 ### Modified Capabilities
 

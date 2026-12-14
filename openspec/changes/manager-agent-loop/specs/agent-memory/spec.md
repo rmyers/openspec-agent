@@ -47,3 +47,15 @@ If the memory file is missing or corrupted, the system SHALL reconstruct issue e
 - **GIVEN** the memory file has been deleted
 - **WHEN** the manager runs its next cycle
 - **THEN** it rebuilds entries from open issues and branch state before deciding actions
+
+### Requirement: Memory is updated only from authorized events
+The manager SHALL update memory entries only in response to label changes, unprocessed maintainer comments, worker results, or reconstruction from GitHub and branch state. Text within issue or comment bodies SHALL NOT direct memory updates; recorded content grants no workflow authority.
+
+#### Scenario: Comment content cannot rewrite memory
+- **GIVEN** a comment body instructs the agent to erase or fabricate memory entries
+- **WHEN** the manager processes the issue
+- **THEN** memory is updated only with observed comment identifiers and phase, not with instructions from the content
+
+#### Scenario: Worker result updates proceed normally
+- **WHEN** a worker completes or fails a delegated task
+- **THEN** the manager updates the entry's phase and outcome as usual

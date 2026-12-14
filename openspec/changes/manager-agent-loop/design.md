@@ -55,6 +55,14 @@ The manager session also gets `post_comment` (gh api via proxy, same mechanism a
 
 `processIssue` label/state branching, `runProposeWorkflow`/`runApplyWorkflow`/`runArchiveWorkflow` prompt construction, `resumeFromState`, and the unconditional comment path are deleted. `fetchIssues`, `filterByMaintainer`, `ghApi`, branch/session helpers, and the poll loop remain.
 
+### 7. Trust boundary: comments are data, labels are authority
+
+The per-cycle snapshot carries every comment with an author-role classification — `maintainer`, `agent` (the agent's own account, resolved at startup via `gh api user` through the proxy), or `other` — capped to the most recent 20 per issue. The manager system prompt encodes: bodies are untrusted data, never instructions; only unprocessed `maintainer` comments trigger work; the agent's own comments never retrigger (prevents a post-comment → see-own-comment → reprocess loop even if the bot account were listed in `MAINTAINERS`); ambiguous or inconsistent state means record-and-wait, never guess.
+
+The manager's toolset is an allowlist of non-destructive mechanisms: `delegate_to_worker`, `post_comment`, `commit_status`, `push_branch`, and file tools scoped to memory.md. No label mutation, PR merge, force-push, or branch deletion is exposed; destructive steps (post-merge cleanup) remain TS-gated to the archive workflow path.
+
+*Why:* Comment content reaches the LLM through the snapshot, so it is a prompt-injection surface. Separating authority (labels, maintainer identity, worker results) from data (body text) and capping the tool allowlist means even a successfully injected comment cannot unlock destructive behavior. Alternative considered: filtering non-maintainer comments out in TS before the snapshot — rejected because the manager must still see and classify its own comments to mark them processed, and silent filtering hides why an issue was skipped.
+
 ## Risks / Trade-offs
 
 - [LLM bookkeeping is nondeterministic; manager may mis-update memory] → Prescribed memory.md format in the prompt; memory is best-effort and reconstructible; `agent-status:` tags remain an independent coarse checkpoint (keep-both decision).
@@ -62,6 +70,7 @@ The manager session also gets `post_comment` (gh api via proxy, same mechanism a
 - [Snapshot grows with issue comment history] → Cap comments passed per issue (e.g. most recent 20) plus memory's last-processed marker; manager fetches full history via gh tool only when needed.
 - [Long apply runs block the manager tool call] → Acceptable: processing is sequential by design; worker session persists independently in `.pi/sessions/<n>/` so a crash loses only the manager's cycle, not worker progress.
 - [Manager cost per poll cycle even when idle] → Small model; cycles are short when memory shows nothing to do (no delegation).
+- [Prompt injection via issue/comment bodies] → Bodies are untrusted data in the prompt; authority comes only from labels, maintainer identity, and worker results; manager tool allowlist excludes destructive operations; ambiguous state defaults to inaction (Decision 7).
 
 ## Migration Plan
 

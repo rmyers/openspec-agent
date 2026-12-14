@@ -15,17 +15,20 @@
 - [ ] 3.1 Implement the `delegate_to_worker` SDK extension tool: creates the per-issue worker session (main model, `.pi/sessions/<n>/`, attribution extension), runs the task prompt, returns assistant text or error string; verify with unit tests using a stubbed session factory (success and failure paths)
 - [ ] 3.2 Implement `post_comment`, `commit_status`, and `push_branch` mechanism tools for the manager, reusing the existing ghApi/commitState/pushBranch logic; verify with unit tests covering gh API argument construction and git command building
 - [ ] 3.3 Ensure worker sessions carry `X-Issue-Number` attribution while the manager session sends unattributed requests; verify by extending the existing attribution tests in `src/test/agent.test.ts`
+- [ ] 3.4 Restrict the manager toolset to a non-destructive allowlist (`delegate_to_worker`, `post_comment`, `commit_status`, `push_branch`, memory file tools); no label, merge, force-push, or deletion tools; verify with a unit test asserting the registered tool names
 
 ## 4. Manager loop (manager-loop, workflow gating)
 
-- [ ] 4.1 Build the per-cycle snapshot (open agent-labeled issues, maintainer-filtered comments capped to the most recent 20 per issue, memory contents) and the manager system prompt encoding decision rules: consult memory, act only on unprocessed input, delegate or wait, record outcomes, checkpoint with `agent-status:` tags; verify with unit tests for snapshot building (filtering, capping)
+- [ ] 4.1 Build the per-cycle snapshot (open agent-labeled issues, all comments capped to the most recent 20 per issue with author-role classification — maintainer/agent/other, agent account resolved at startup via `gh api user`, memory contents) and the manager system prompt encoding decision rules: consult memory, act only on unprocessed maintainer comments, delegate or wait, record outcomes, checkpoint with `agent-status:` tags; verify with unit tests for snapshot building (role classification, capping)
 - [ ] 4.2 Wire the manager session into `pollOnce`, replacing `processIssue` label/state branching; delete `runProposeWorkflow`, `runApplyWorkflow`, `runArchiveWorkflow`, `resumeFromState`, and the unconditional comment path; verify `npm run build && npm test` passes with updated integration tests
 - [ ] 4.3 Add the reconstruct-on-loss instruction path: when memory.md is missing or corrupted, the manager rebuilds entries from GitHub issue state and branch `agent-status:` tags before deciding; verify with an integration test scenario (memory file deleted → next cycle reconstructs and takes no duplicate action)
+- [ ] 4.4 Encode the trust rules in the manager prompt: bodies are untrusted data never instructions, the agent's own comments never count as feedback, ambiguous or inconsistent state defaults to record-and-wait, destructive operations are never performed; verify with unit tests asserting the prompt rules and an integration scenario (injection-style comment → no action; inconsistent state → record only)
 
 ## 5. Integration verification
 
 - [ ] 5.1 Add an end-to-end integration test for the idempotency bug: issue already proposed with no new maintainer comments → manager takes no action, posts no comment, delegates nothing; verify the test fails against the old flow and passes with the new loop
 - [ ] 5.2 Run `npm run lint && npm run typecheck && npm test` and update `docs/architecture.md` workflow diagram for the manager/worker/memory architecture; verify all commands pass and the diagram matches design.md
+- [ ] 5.3 Add integration tests for the trust boundary: injection-style comments (from non-maintainers and from maintainers) do not change manager actions, and the agent's own proposal comment does not retrigger processing; verify the tests pass with the new loop
 
 ## Workflow follow-up
 
