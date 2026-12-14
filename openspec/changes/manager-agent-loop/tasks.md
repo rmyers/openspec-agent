@@ -3,7 +3,7 @@
 ## 1. Model runtime and config
 
 - [x] 1.1 Add manager model resolution (`smallModelName ?? modelName`) and extend `createModelRuntime` to register both `MODEL_NAME` and `SMALL_MODEL_NAME` on the `openspec-proxy` provider; verify with unit tests for resolution/fallback and `npm run typecheck && npm run lint`
-- [ ] 1.2 Update `docs/usage.md` env table and Model Selection section to state `SMALL_MODEL_NAME` is now used by the manager session (fallback to `MODEL_NAME`); verify the documented behavior matches 1.1
+- [x] 1.2 Update `docs/usage.md` env table and Model Selection section to state `SMALL_MODEL_NAME` is now used by the manager session (fallback to `MODEL_NAME`); verify the documented behavior matches 1.1
 
 ## 2. Memory file (agent-memory)
 

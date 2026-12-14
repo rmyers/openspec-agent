@@ -54,8 +54,8 @@ SMALL_MODEL_NAME=claude-haiku-4-5
 | `LLM_API_KEY` | Yes* | - | LLM provider API key (*proxy only) |
 | `GITHUB_TOKEN` | Yes* | - | GitHub personal access token (*proxy only) |
 | `GIT_AUTH_USERNAME` | No | `openspec-agent` | Username for git Basic auth (*proxy only; ignored by GitHub for PATs) |
-| `MODEL_NAME` | Yes | - | Model ID served by the LLM endpoint (used for Pi SDK sessions) |
-| `SMALL_MODEL_NAME` | No | - | Smaller model for triage/classification tasks (not used yet) |
+| `MODEL_NAME` | Yes | - | Model ID served by the LLM endpoint (used by worker Pi SDK sessions) |
+| `SMALL_MODEL_NAME` | No | - | Smaller model used by the manager session; falls back to `MODEL_NAME` when unset |
 
 *Required for proxy container, not for agent container.
 
@@ -63,10 +63,10 @@ SMALL_MODEL_NAME=claude-haiku-4-5
 
 The agent reads two model variables from the environment:
 
-- `MODEL_NAME` — **required**. The model ID served by the LLM endpoint; Pi SDK sessions run with this model through the proxy.
-- `SMALL_MODEL_NAME` — a smaller, cheaper model intended for lightweight tasks (optional; triage routing is not implemented yet).
+- `MODEL_NAME` — **required**. The model ID served by the LLM endpoint; per-issue worker Pi SDK sessions run with this model through the proxy.
+- `SMALL_MODEL_NAME` — optional. The model used by the **manager session**, which owns the workflow decision loop (reading shared memory, deciding what work each issue needs, delegating to workers). When unset, the manager falls back to `MODEL_NAME`.
 
-Sessions register a single `openspec-proxy` provider pointing at `${PROXY_URL}/v1` with a placeholder API key; the proxy replaces it with the real `LLM_API_KEY`, so no LLM secret enters the agent container. The planned **triage step** — running `SMALL_MODEL_NAME` first to decide how to process an issue/branch, then handing off to `MODEL_NAME` — is not implemented yet; the variable is plumbed through `AgentConfig` (`config.smallModelName`) and ready to be resolved into a Pi SDK `Model` when that work is built.
+Sessions register a single `openspec-proxy` provider pointing at `${PROXY_URL}/v1` with a placeholder API key; the proxy replaces it with the real `LLM_API_KEY`, so no LLM secret enters the agent container. Both models are registered on that provider: worker sessions select `MODEL_NAME`, the manager session selects `SMALL_MODEL_NAME` (or `MODEL_NAME` when the small model is not configured).
 
 ## GitHub Setup
 
