@@ -26,7 +26,7 @@
 
 ## 5. Integration verification
 
-- [ ] 5.1 Add an end-to-end integration test for the idempotency bug: issue already proposed with no new maintainer comments → manager takes no action, posts no comment, delegates nothing; verify the test fails against the old flow and passes with the new loop
+- [x] 5.1 Add an end-to-end integration test for the idempotency bug: issue already proposed with no new maintainer comments → manager takes no action, posts no comment, delegates nothing; verify the test fails against the old flow and passes with the new loop
 - [ ] 5.2 Run `npm run lint && npm run typecheck && npm test` and update `docs/architecture.md` workflow diagram for the manager/worker/memory architecture; verify all commands pass and the diagram matches design.md
 - [ ] 5.3 Add integration tests for the trust boundary: injection-style comments (from non-maintainers and from maintainers) do not change manager actions, and the agent's own proposal comment does not retrigger processing; verify the tests pass with the new loop
 

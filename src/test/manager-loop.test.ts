@@ -22,6 +22,128 @@ function commentFixture(author: string, body: string, createdAt: string): unknow
 }
 
 describe("Manager loop integration", () => {
+  it("takes no action when a proposal exists and no new maintainer feedback arrived", async () => {
+    // Regression test for the idempotency bug: the old loop re-ran the
+    // proposal and re-posted the issue comment on every poll while the
+    // agent:propose label was present.
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [
+        commentFixture(
+          "openspec-bot",
+          "Proposal posted: add feature X with tasks 1-3. Review and change the label to agent:apply when ready.",
+          "2026-12-01T10:00:00Z"
+        ),
+      ];
+      harness.createIssueBranch(42, "agent-status: proposed");
+      writeFileSync(
+        join(harness.sessionsDir, "memory.md"),
+        "# Agent Memory\n\n## issue-42\n" +
+          "- phase: propose\n" +
+          "- labels: agent:propose\n" +
+          "- last-processed-comment: 2026-12-01T10:00:00Z\n" +
+          "- pending: none\n" +
+          "- last-error: none\n" +
+          "- notes: proposal posted, awaiting maintainer feedback\n",
+        "utf8"
+      );
+      harness.managerTurns = [
+        {
+          text: "Issue 42: proposal already posted (memory last-processed-comment matches the only comment, which is the agent's own). No new maintainer feedback. No action.",
+        },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.ok(managerRequests[0], "manager session should have run");
+      assert.match(
+        managerRequests[0].systemPrompt,
+        /"role": "agent"/,
+        "the agent's own proposal comment should be classified as agent"
+      );
+      assert.deepStrictEqual(
+        await harness.postedComments(),
+        [],
+        "re-polling a proposed issue must not post another comment"
+      );
+      assert.deepStrictEqual(
+        await harness.workerRequests(),
+        [],
+        "re-polling a proposed issue must not re-delegate proposal work"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("delegates proposal revision when a maintainer leaves new feedback", async () => {
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [
+        commentFixture(
+          "openspec-bot",
+          "Proposal posted: add feature X with tasks 1-3.",
+          "2026-12-01T10:00:00Z"
+        ),
+        commentFixture(
+          "alice",
+          "Please also cover the error case in task 2.",
+          "2026-12-02T09:00:00Z"
+        ),
+      ];
+      harness.createIssueBranch(42, "agent-status: proposed");
+      writeFileSync(
+        join(harness.sessionsDir, "memory.md"),
+        "# Agent Memory\n\n## issue-42\n" +
+          "- phase: propose\n" +
+          "- labels: agent:propose\n" +
+          "- last-processed-comment: 2026-12-01T10:00:00Z\n" +
+          "- pending: none\n" +
+          "- last-error: none\n" +
+          "- notes: proposal posted, awaiting maintainer feedback\n",
+        "utf8"
+      );
+      harness.managerTurns = [
+        {
+          name: "delegate_to_worker",
+          args: {
+            issue_number: 42,
+            phase: "propose",
+            task:
+              "Revise the proposal for issue 42 on branch issue-42. New maintainer feedback: \"Please also cover the error case in task 2.\"",
+          },
+        },
+        { text: "Delegated proposal revision for issue 42." },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      const workerRequests = await harness.workerRequests();
+      assert.ok(workerRequests[0], "manager should have delegated to a worker");
+      assert.match(
+        workerRequests[0].userPrompt,
+        /error case in task 2/,
+        "the worker task should carry the maintainer feedback"
+      );
+      assert.deepStrictEqual(
+        await harness.postedComments(),
+        [],
+        "delegation alone must not post a comment"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("reconstructs memory after loss and takes no duplicate action", async () => {
     const harness = new TestHarness();
     await harness.start();
