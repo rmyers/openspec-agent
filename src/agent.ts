@@ -91,6 +91,53 @@ export function buildProviderModelIds(
   return modelIds;
 }
 
+export interface GhApiOptions {
+  method?: string;
+  input?: unknown;
+  issueNumber?: number;
+}
+
+// buildGhApiArgs constructs the gh CLI argument list for a proxied API call.
+// Kept pure so it can be unit-tested without the gh binary.
+export function buildGhApiArgs(
+  proxyUrl: string,
+  path: string,
+  options: GhApiOptions = {}
+): string[] {
+  const base = proxyUrl.replace(/\/+$/, "");
+  const args = ["api"];
+  if (options.method && options.method !== "GET") {
+    args.push("-X", options.method);
+  }
+  if (options.issueNumber !== undefined) {
+    args.push("-H", `X-Issue-Number: ${options.issueNumber}`);
+  }
+  if (options.input !== undefined) {
+    args.push("--input", "-");
+  }
+  args.push(`${base}${path}`);
+  return args;
+}
+
+// buildStatusCommitMessage renders the agent-status commit message for a state
+// checkpoint. Kept pure so it can be unit-tested without git.
+export function buildStatusCommitMessage(
+  status: AgentStatus,
+  taskNumber?: number
+): string {
+  let message = `agent-status: ${status}`;
+  if (taskNumber !== undefined) {
+    message += `-${taskNumber}`;
+  }
+  return message;
+}
+
+// buildPushCommand renders the git push command for a branch. Kept pure so it
+// can be unit-tested without git.
+export function buildPushCommand(branchName: string): string {
+  return `git push -u origin ${branchName}`;
+}
+
 export class Agent {
   private config: AgentConfig;
   private running = false;
@@ -132,22 +179,8 @@ export class Agent {
   // to run without any token, yet never sends GH_TOKEN to non-github.com
   // hosts, so a placeholder satisfies the check while the proxy injects the
   // real Authorization header upstream.
-  private ghApi(
-    path: string,
-    options: { method?: string; input?: unknown; issueNumber?: number } = {}
-  ): string {
-    const base = this.config.proxyUrl.replace(/\/+$/, "");
-    const args = ["api"];
-    if (options.method && options.method !== "GET") {
-      args.push("-X", options.method);
-    }
-    if (options.issueNumber !== undefined) {
-      args.push("-H", `X-Issue-Number: ${options.issueNumber}`);
-    }
-    if (options.input !== undefined) {
-      args.push("--input", "-");
-    }
-    args.push(`${base}${path}`);
+  private ghApi(path: string, options: GhApiOptions = {}): string {
+    const args = buildGhApiArgs(this.config.proxyUrl, path, options);
     return execFileSync("gh", args, {
       cwd: this.config.repoPath,
       encoding: "utf8",
@@ -277,8 +310,7 @@ export class Agent {
   }
 
   private async pushBranch(branchName: string): Promise<void> {
-    const cmd = `git push -u origin ${branchName}`;
-    execSync(cmd, {
+    execSync(buildPushCommand(branchName), {
       cwd: this.config.repoPath,
       encoding: "utf8",
     });
@@ -382,10 +414,7 @@ export class Agent {
   }
 
   private async commitState(status: AgentStatus, taskNumber?: number): Promise<void> {
-    let message = `agent-status: ${status}`;
-    if (taskNumber !== undefined) {
-      message += `-${taskNumber}`;
-    }
+    const message = buildStatusCommitMessage(status, taskNumber);
 
     execSync("git add -A", {
       cwd: this.config.repoPath,

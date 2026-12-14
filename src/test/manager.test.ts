@@ -4,6 +4,9 @@ import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import {
   resolveManagerModelName,
   createDelegateTool,
+  createPostCommentTool,
+  createCommitStatusTool,
+  createPushBranchTool,
   type ManagerToolDeps,
   type WorkerSession,
 } from "../manager.js";
@@ -48,6 +51,9 @@ function stubDeps(
       session.calls.push(`create:${issueNumber}`);
       return session;
     },
+    postComment: () => {},
+    commitStatus: () => {},
+    pushBranch: () => {},
   };
 }
 
@@ -199,5 +205,166 @@ describe("buildProviderModelIds", () => {
 
   it("throws when MODEL_NAME is missing", () => {
     assert.throws(() => buildProviderModelIds({}), /MODEL_NAME/);
+  });
+});
+
+describe("post_comment tool", () => {
+  it("posts the comment through the deps mechanism", async () => {
+    const posted: Array<[number, string]> = [];
+    const deps = { ...stubDeps(null), postComment: (n: number, b: string) => posted.push([n, b]) };
+    const tool = createPostCommentTool(deps);
+
+    const result = await tool.execute(
+      "call-1",
+      { issue_number: 42, body: "Proposal ready" },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.deepStrictEqual(posted, [[42, "Proposal ready"]]);
+    assert.strictEqual(result.isError, undefined);
+    assert.match(
+      (result.content[0] as { text: string }).text,
+      /Comment posted on issue #42/
+    );
+  });
+
+  it("returns an error result when posting fails", async () => {
+    const deps = {
+      ...stubDeps(null),
+      postComment: () => {
+        throw new Error("gh exploded");
+      },
+    };
+    const tool = createPostCommentTool(deps);
+
+    const result = await tool.execute(
+      "call-1",
+      { issue_number: 42, body: "hi" },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.strictEqual(result.isError, true);
+    assert.match(
+      (result.content[0] as { text: string }).text,
+      /Failed to post comment: gh exploded/
+    );
+  });
+});
+
+describe("commit_status tool", () => {
+  it("commits the status through the deps mechanism", async () => {
+    const committed: Array<[string, number | undefined]> = [];
+    const deps = {
+      ...stubDeps(null),
+      commitStatus: (s: string, t?: number) => committed.push([s, t]),
+    };
+    const tool = createCommitStatusTool(deps);
+
+    const result = await tool.execute(
+      "call-1",
+      { status: "applied-task", task_number: 3 },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.deepStrictEqual(committed, [["applied-task", 3]]);
+    assert.match(
+      (result.content[0] as { text: string }).text,
+      /Committed agent-status: applied-task-3/
+    );
+  });
+
+  it("commits without a task number when none is given", async () => {
+    const committed: Array<[string, number | undefined]> = [];
+    const deps = {
+      ...stubDeps(null),
+      commitStatus: (s: string, t?: number) => committed.push([s, t]),
+    };
+    const tool = createCommitStatusTool(deps);
+
+    await tool.execute(
+      "call-1",
+      { status: "proposed" },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.deepStrictEqual(committed, [["proposed", undefined]]);
+  });
+
+  it("returns an error result when committing fails", async () => {
+    const deps = {
+      ...stubDeps(null),
+      commitStatus: () => {
+        throw new Error("nothing to commit");
+      },
+    };
+    const tool = createCommitStatusTool(deps);
+
+    const result = await tool.execute(
+      "call-1",
+      { status: "proposed" },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.strictEqual(result.isError, true);
+    assert.match(
+      (result.content[0] as { text: string }).text,
+      /Failed to commit status: nothing to commit/
+    );
+  });
+});
+
+describe("push_branch tool", () => {
+  it("pushes the branch through the deps mechanism", async () => {
+    const pushed: string[] = [];
+    const deps = { ...stubDeps(null), pushBranch: (b: string) => pushed.push(b) };
+    const tool = createPushBranchTool(deps);
+
+    const result = await tool.execute(
+      "call-1",
+      { branch_name: "issue-42" },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.deepStrictEqual(pushed, ["issue-42"]);
+    assert.match(
+      (result.content[0] as { text: string }).text,
+      /Pushed branch issue-42/
+    );
+  });
+
+  it("returns an error result when pushing fails", async () => {
+    const deps = {
+      ...stubDeps(null),
+      pushBranch: () => {
+        throw new Error("auth failed");
+      },
+    };
+    const tool = createPushBranchTool(deps);
+
+    const result = await tool.execute(
+      "call-1",
+      { branch_name: "issue-42" },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.strictEqual(result.isError, true);
+    assert.match(
+      (result.content[0] as { text: string }).text,
+      /Failed to push branch: auth failed/
+    );
   });
 });
