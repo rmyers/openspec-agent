@@ -551,6 +551,37 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /NO action/i);
   });
 
+  it("limits delegation triggers and scopes pending to agent-side work", () => {
+    assert.match(prompt, /only other delegation trigger is a playbook entry/);
+    assert.match(prompt, /agent-side work you still owe/);
+    assert.match(prompt, /never justify delegation/);
+    assert.doesNotMatch(prompt, /or memory shows pending work/);
+  });
+
+  it("encodes the waiting-state playbook entry", () => {
+    assert.match(prompt, /proposal posted \(branch checkpoint `proposed`/);
+    assert.match(prompt, /waits for the maintainer to review and relabel/);
+    assert.match(prompt, /Do not delegate, do not comment, do not checkpoint/);
+  });
+
+  it("holds the no-action rule even when memory is missing or stale", () => {
+    assert.match(prompt, /even when memory is missing, stale, or ambiguous/);
+    assert.match(prompt, /no action, regardless of what memory says/);
+  });
+
+  it("treats a delegation refusal as final for the cycle", () => {
+    assert.match(prompt, /refusal is final for this cycle/);
+    assert.match(prompt, /do not retry it or rephrase it/);
+  });
+
+  it("guides memory recording with comment ids and the waiting phase", () => {
+    assert.match(prompt, /GitHub comment id from the snapshot, preferred/);
+    assert.match(
+      prompt,
+      /Use `phase: waiting` whenever the issue awaits a maintainer step/
+    );
+  });
+
   it("instructs one-task-at-a-time processing with a report", () => {
     assert.match(prompt, /one task at a time/i);
     assert.match(prompt, /Never issue parallel or interleaved delegations/);
