@@ -245,6 +245,31 @@ Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 - Sessions are deleted when the PR is merged or closed
 - The `.pi/sessions/` directory is in `.gitignore`
 
+## Agent Memory (`memory.md`)
+
+The manager agent keeps fine-grained workflow state in a single global memory
+file at `.pi/sessions/memory.md` (on the `pi-sessions` volume, never committed).
+The file is seeded with a template on first run and maintained by the manager
+each poll cycle; it is what makes actions idempotent (e.g. "proposal posted,
+awaiting feedback, no new comments → do nothing").
+
+One `## issue-<number>` section per open issue carrying an agent label, with
+these fields:
+
+- `phase`: `propose` | `apply` | `archive` | `waiting` | `none` — the workflow
+  phase recorded for the issue
+- `labels`: the issue's current agent labels, comma-separated
+- `last-processed-comment`: id or timestamp of the newest maintainer comment
+  already processed, or `none`
+- `pending`: work awaiting completion, or `none`
+- `last-error`: the most recent worker error for this issue, or `none`
+- `notes`: free-form observations (inconsistencies, reconstruction markers)
+
+The coarse `agent-status:` commit tags remain as an independent resume
+checkpoint; memory.md is the fine-grained source of truth for decisions. If the
+memory file is lost or corrupted, the manager reconstructs issue entries from
+GitHub issue state and branch `agent-status:` tags before deciding actions.
+
 ## Error Handling
 
 The agent handles errors gracefully:
