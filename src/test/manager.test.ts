@@ -7,9 +7,11 @@ import {
   buildSnapshot,
   buildManagerSystemPrompt,
   classifyCommentRole,
+  delegationGuardReason,
   MANAGER_CYCLE_INSTRUCTION,
   MAX_SNAPSHOT_COMMENTS,
   type ManagerToolDeps,
+  type SnapshotIssue,
   type WorkerSession,
 } from "../manager.js";
 import { buildProviderModelIds, type Issue } from "../agent.js";
@@ -157,6 +159,28 @@ describe("delegate_to_worker tool", () => {
     await runDelegate(deps, { issue_number: 42, task: "apply it", phase: "apply" });
 
     assert.deepStrictEqual(archived, []);
+  });
+
+  it("refuses delegation when the guard reports a waiting state", async () => {
+    const session = stubSession({ finalText: "should not run" });
+    const deps: ManagerToolDeps = {
+      ...stubDeps(session),
+      guardDelegation: () =>
+        "Delegation refused for issue #42: the proposal is already posted and the issue has no maintainer comments.",
+    };
+
+    const result = await runDelegate(deps, {
+      issue_number: 42,
+      task: "run the proposal",
+    });
+
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /Delegation refused for issue #42/);
+    assert.deepStrictEqual(
+      session.calls,
+      [],
+      "a refused delegation must not create or prompt a worker session"
+    );
   });
 });
 
@@ -354,6 +378,138 @@ describe("buildSnapshot", () => {
       exists: false,
       lastStatus: null,
     });
+  });
+});
+
+function makeSnapshotIssue(
+  overrides: Partial<SnapshotIssue> = {}
+): SnapshotIssue {
+  return {
+    number: 42,
+    title: "Test issue",
+    author: "alice",
+    labels: ["agent:propose"],
+    comments: [],
+    commentCount: 0,
+    branchState: { exists: false, lastStatus: null },
+    ...overrides,
+  };
+}
+
+function snapshotComment(
+  role: "maintainer" | "agent" | "other",
+  createdAt: string
+): SnapshotIssue["comments"][number] {
+  return { author: role, role, createdAt, body: `${role} comment` };
+}
+
+describe("delegationGuardReason", () => {
+  it("refuses when the proposal checkpoint exists and there are no maintainer comments", () => {
+    const reason = delegationGuardReason(
+      makeSnapshotIssue({
+        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+        commentCount: 1,
+        branchState: { exists: true, lastStatus: "proposed" },
+      })
+    );
+
+    assert.ok(reason, "guard should refuse the delegation");
+    assert.match(reason!, /Delegation refused for issue #42/);
+    assert.match(reason!, /no work to delegate/);
+    assert.match(reason!, /agent-status: proposed/);
+    assert.match(reason!, /phase: waiting/);
+  });
+
+  it("refuses when an agent comment evidences the proposal even without a checkpoint", () => {
+    const reason = delegationGuardReason(
+      makeSnapshotIssue({
+        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+        commentCount: 1,
+      })
+    );
+
+    assert.ok(reason, "guard should refuse the delegation");
+    assert.match(reason!, /agent comment from 2026-12-01T10:00:00Z/);
+  });
+
+  it("allows delegation when no proposal evidence exists yet", () => {
+    assert.strictEqual(
+      delegationGuardReason(makeSnapshotIssue()),
+      null,
+      "the first proposal must remain delegable"
+    );
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          comments: [snapshotComment("other", "2026-12-01T10:00:00Z")],
+          commentCount: 1,
+        })
+      ),
+      null,
+      "non-maintainer noise is not proposal evidence"
+    );
+  });
+
+  it("allows delegation when maintainer comments exist to process", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          comments: [
+            snapshotComment("agent", "2026-12-01T10:00:00Z"),
+            snapshotComment("maintainer", "2026-12-02T09:00:00Z"),
+          ],
+          commentCount: 2,
+          branchState: { exists: true, lastStatus: "proposed" },
+        })
+      ),
+      null,
+      "unprocessed maintainer feedback must remain delegable"
+    );
+  });
+
+  it("allows delegation for apply and archive phases", () => {
+    for (const labels of [["agent:apply"], ["agent:archive"]]) {
+      assert.strictEqual(
+        delegationGuardReason(
+          makeSnapshotIssue({
+            labels,
+            comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+            commentCount: 1,
+            branchState: { exists: true, lastStatus: "proposed" },
+          })
+        ),
+        null,
+        `the guard only gates the propose phase (${labels.join(", ")})`
+      );
+    }
+  });
+
+  it("allows delegation when the comment history was truncated", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+          commentCount: MAX_SNAPSHOT_COMMENTS + 5,
+          branchState: { exists: true, lastStatus: "proposed" },
+        })
+      ),
+      null,
+      "truncated history cannot prove the absence of maintainer feedback"
+    );
+  });
+
+  it("allows delegation when the issue carries no agent:propose label", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["bug"],
+          comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+          commentCount: 1,
+          branchState: { exists: true, lastStatus: "proposed" },
+        })
+      ),
+      null
+    );
   });
 });
 

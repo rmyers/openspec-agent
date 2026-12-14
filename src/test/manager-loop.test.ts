@@ -81,6 +81,72 @@ describe("Manager loop integration", () => {
     }
   });
 
+  it("refuses a delegation for a waiting issue and starts no worker", async () => {
+    // Regression test for the live-run bug: the small manager model delegated
+    // worker sessions for an issue whose proposal was already posted with no
+    // maintainer feedback. The deterministic guard must refuse such a
+    // delegation even when the manager attempts it.
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [
+        commentFixture(
+          "openspec-bot",
+          "Proposal posted: add feature X with tasks 1-3. Review and change the label to agent:apply when ready.",
+          "2026-12-01T10:00:00Z"
+        ),
+      ];
+      harness.createIssueBranch(42, "agent-status: proposed");
+      writeFileSync(
+        join(harness.sessionsDir, "memory.md"),
+        "# Agent Memory\n\n## issue-42\n" +
+          "- phase: propose\n" +
+          "- labels: agent:propose\n" +
+          "- last-processed-comment: 2026-12-01T10:00:00Z\n" +
+          "- pending: none\n" +
+          "- last-error: none\n" +
+          "- notes: proposal posted, awaiting maintainer feedback\n",
+        "utf8"
+      );
+      harness.managerTurns = [
+        {
+          name: "delegate_to_worker",
+          args: {
+            issue_number: 42,
+            phase: "propose",
+            task: "Run the proposal workflow for issue 42 again.",
+          },
+        },
+        {
+          text: "Delegation refused: issue 42 is waiting on the maintainer. Recorded the waiting state; no action taken.",
+        },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.ok(
+        managerRequests.length >= 2,
+        "the refusal should be returned to the manager for a follow-up turn"
+      );
+      assert.deepStrictEqual(
+        await harness.workerRequests(),
+        [],
+        "a refused delegation must not start a worker session"
+      );
+      assert.deepStrictEqual(
+        await harness.postedComments(),
+        [],
+        "a refused delegation must not post a comment"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("delegates proposal revision when a maintainer leaves new feedback", async () => {
     const harness = new TestHarness();
     await harness.start();

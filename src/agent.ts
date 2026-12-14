@@ -15,9 +15,11 @@ import {
   buildSnapshot,
   createDelegateTool,
   createManagerSystemPromptExtension,
+  delegationGuardReason,
   MANAGER_CYCLE_INSTRUCTION,
   resolveManagerModelName,
   type BranchState,
+  type ManagerSnapshot,
   type ManagerToolDeps,
   type WorkerSession,
 } from "./manager.js";
@@ -263,7 +265,7 @@ export class Agent {
       modelRuntime: runtime,
       resourceLoader,
       model: managerModel,
-      customTools: [createDelegateTool(this.createManagerToolDeps())],
+      customTools: [createDelegateTool(this.createManagerToolDeps(snapshot))],
     });
 
     console.log(`Running manager cycle with ${snapshot.issues.length} issue(s)`);
@@ -289,10 +291,19 @@ export class Agent {
     return loader.reload().then(() => loader);
   }
 
-  private createManagerToolDeps(): ManagerToolDeps {
+  // createManagerToolDeps builds the delegate tool's dependencies for one
+  // cycle: worker creation, post-archive cleanup, and a guard that refuses
+  // delegations the snapshot proves are unjustified (waiting on maintainer).
+  private createManagerToolDeps(snapshot: ManagerSnapshot): ManagerToolDeps {
     return {
       createWorkerSession: (issueNumber) => this.createWorkerSession(issueNumber),
       onArchiveComplete: (issueNumber) => this.cleanupAfterMerge(issueNumber),
+      guardDelegation: (issueNumber) => {
+        const issue = snapshot.issues.find(
+          (candidate) => candidate.number === issueNumber
+        );
+        return issue ? delegationGuardReason(issue) : null;
+      },
     };
   }
 

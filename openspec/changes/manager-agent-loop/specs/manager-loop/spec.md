@@ -35,6 +35,19 @@ The manager SHALL delegate issue work to per-issue worker sessions rather than p
 - **WHEN** a delegated worker session fails
 - **THEN** the failure is returned to the manager so it can record the error in memory
 
+### Requirement: Deterministic refusal of unjustified delegation
+The system SHALL refuse a delegation when the issue's snapshot state proves the workflow is waiting on the maintainer: an `agent:propose` issue whose proposal is already posted (branch checkpoint `proposed` or an agent comment) and which has no maintainer comments to process. A refused delegation SHALL NOT start a worker session; the refusal SHALL explain the waiting state and direct the manager to record it and take no action. The guard SHALL NOT refuse delegations it cannot prove unjustified (missing memory, truncated comment history, other phases).
+
+#### Scenario: Delegation refused for a waiting issue
+- **GIVEN** issue 42 is labeled `agent:propose`, its branch checkpoint is `proposed`, and its only comment is the agent's own proposal comment
+- **WHEN** the manager attempts to delegate work for issue 42
+- **THEN** no worker session starts, the delegation tool returns a refusal explaining the waiting state, and the manager records `phase: waiting` without retrying
+
+#### Scenario: Delegation allowed when maintainer feedback exists
+- **GIVEN** issue 42 is labeled `agent:propose` with a `proposed` checkpoint and a maintainer comment
+- **WHEN** the manager delegates proposal revision work for issue 42
+- **THEN** the delegation is not refused and the worker session runs
+
 ### Requirement: Manager records outcomes in memory
 After each decision and delegated task, the manager SHALL update shared memory: mark comments as processed, update the workflow phase, and record errors.
 

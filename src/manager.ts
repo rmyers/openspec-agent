@@ -23,6 +23,9 @@ export interface WorkerSession {
 export interface ManagerToolDeps {
   createWorkerSession(issueNumber: number): Promise<WorkerSession>;
   onArchiveComplete?: (issueNumber: number) => void | Promise<void>;
+  // guardDelegation returns a refusal reason when the current cycle's state
+  // proves an issue is waiting on the maintainer and no work may be delegated.
+  guardDelegation?: (issueNumber: number) => string | null;
 }
 
 const delegateParams = Type.Object({
@@ -59,9 +62,21 @@ export function createDelegateTool(
       "Delegate a task to a per-issue worker session and wait for its " +
       "result. The worker runs in the repository with full tooling (git, " +
       "gh, openspec skills) on the main model. Returns the worker's final " +
-      "assistant message, or an error string if the worker failed.",
+      "assistant message, or an error string if the worker failed. Refuses " +
+      "to run for issues whose state shows the proposal is already posted " +
+      "with no maintainer feedback to process; a refusal means the issue is " +
+      "waiting on the maintainer — record it in memory and take no action, " +
+      "do not retry.",
     parameters: delegateParams,
     execute: async (_toolCallId, params) => {
+      const refusal = deps.guardDelegation?.(params.issue_number);
+      if (refusal) {
+        return {
+          content: [{ type: "text", text: refusal }],
+          details: {},
+          isError: true,
+        };
+      }
       let session: WorkerSession | undefined;
       try {
         session = await deps.createWorkerSession(params.issue_number);
@@ -192,6 +207,52 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
       input.memory ??
       "(memory file missing or corrupted — reconstruct issue entries from the snapshot and branch agent-status tags before deciding)",
   };
+}
+
+// delegationGuardReason deterministically decides whether a delegation for an
+// issue can be justified from the snapshot alone. It refuses only when the
+// state proves the issue is waiting on the maintainer: an agent:propose issue
+// whose proposal is already posted (branch checkpoint or agent comment) and
+// which has no maintainer comments to process. Anything less provable returns
+// null so legitimate work — first proposals, retries after failures, feedback
+// processing — is never blocked. Kept pure so it can be unit-tested.
+export function delegationGuardReason(issue: SnapshotIssue): string | null {
+  const labels = new Set(issue.labels);
+  if (labels.has("agent:apply") || labels.has("agent:archive")) {
+    return null;
+  }
+  if (!labels.has("agent:propose")) {
+    return null;
+  }
+  if (issue.commentCount > issue.comments.length) {
+    // The comment history was truncated, so the full list is not visible and
+    // the guard cannot prove there is no maintainer feedback. Stay out of the way.
+    return null;
+  }
+  if (issue.comments.some((comment) => comment.role === "maintainer")) {
+    return null;
+  }
+  const evidence: string[] = [];
+  if (issue.branchState.lastStatus === "proposed") {
+    evidence.push("branch checkpoint agent-status: proposed");
+  }
+  const agentComments = issue.comments.filter(
+    (comment) => comment.role === "agent"
+  );
+  const latestAgentComment = agentComments[agentComments.length - 1];
+  if (latestAgentComment) {
+    evidence.push(`agent comment from ${latestAgentComment.createdAt}`);
+  }
+  if (evidence.length === 0) {
+    return null;
+  }
+  return (
+    `Delegation refused for issue #${issue.number}: the proposal is already posted ` +
+    `(${evidence.join(" and ")}) and the issue has no maintainer comments, so there is ` +
+    "no work to delegate — the next step belongs to the maintainer (review and relabel " +
+    `to agent:apply). Do not retry this delegation. Update memory for issue #${issue.number} ` +
+    "(phase: waiting, pending: none) and take no action for this issue."
+  );
 }
 
 export interface ManagerPromptInput {
