@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import {
   resolveManagerModelName,
@@ -7,6 +10,10 @@ import {
   createPostCommentTool,
   createCommitStatusTool,
   createPushBranchTool,
+  createUpdateMemoryTool,
+  createManagerTools,
+  replaceIssueSection,
+  MANAGER_TOOL_NAMES,
   type ManagerToolDeps,
   type WorkerSession,
 } from "../manager.js";
@@ -14,6 +21,10 @@ import { buildProviderModelIds } from "../agent.js";
 
 interface StubSession extends WorkerSession {
   calls: string[];
+}
+
+function tempSessionsDir(): string {
+  return mkdtempSync(join(tmpdir(), "openspec-agent-manager-"));
 }
 
 function stubSession(options: {
@@ -54,6 +65,7 @@ function stubDeps(
     postComment: () => {},
     commitStatus: () => {},
     pushBranch: () => {},
+    memoryPath: join(tempSessionsDir(), "memory.md"),
   };
 }
 
@@ -366,5 +378,129 @@ describe("push_branch tool", () => {
       (result.content[0] as { text: string }).text,
       /Failed to push branch: auth failed/
     );
+  });
+});
+
+describe("update_memory tool", () => {
+  it("replaces an existing issue section", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "openspec-agent-memory-"));
+    const memoryPath = join(dir, "memory.md");
+    writeFileSync(
+      memoryPath,
+      "# Agent Memory\n\n## issue-42\n- phase: propose\n\n## issue-43\n- phase: none\n",
+      "utf8"
+    );
+    const deps = { ...stubDeps(null), memoryPath };
+    const tool = createUpdateMemoryTool(deps);
+
+    const result = await tool.execute(
+      "call-1",
+      {
+        issue_number: 42,
+        section: "- phase: waiting\n- last-processed-comment: c-7",
+      },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.strictEqual(result.isError, undefined);
+    const content = readFileSync(memoryPath, "utf8");
+    assert.match(content, /## issue-42\n- phase: waiting/);
+    assert.ok(!content.includes("phase: propose"));
+    assert.match(content, /## issue-43\n- phase: none/);
+  });
+
+  it("appends a missing issue section", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "openspec-agent-memory-"));
+    const memoryPath = join(dir, "memory.md");
+    writeFileSync(memoryPath, "# Agent Memory\n\n## Issues\n", "utf8");
+    const deps = { ...stubDeps(null), memoryPath };
+    const tool = createUpdateMemoryTool(deps);
+
+    await tool.execute(
+      "call-1",
+      { issue_number: 42, section: "- phase: propose" },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    const content = readFileSync(memoryPath, "utf8");
+    assert.match(content, /## issue-42\n- phase: propose/);
+  });
+
+  it("rewrites the whole file when full content is given", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "openspec-agent-memory-"));
+    const memoryPath = join(dir, "memory.md");
+    writeFileSync(memoryPath, "old content", "utf8");
+    const deps = { ...stubDeps(null), memoryPath };
+    const tool = createUpdateMemoryTool(deps);
+
+    await tool.execute(
+      "call-1",
+      { full: "# Agent Memory\n\n## issue-42\n- phase: propose\n" },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.match(readFileSync(memoryPath, "utf8"), /## issue-42/);
+  });
+
+  it("rejects updates missing required arguments", async () => {
+    const deps = stubDeps(null);
+    const tool = createUpdateMemoryTool(deps);
+
+    const result = await tool.execute(
+      "call-1",
+      { issue_number: 42 },
+      undefined,
+      undefined,
+      {} as ExtensionToolContext
+    );
+
+    assert.strictEqual(result.isError, true);
+  });
+});
+
+describe("replaceIssueSection", () => {
+  it("replaces the section body up to the next heading", () => {
+    const content = "## issue-42\nold\n\n## issue-43\nkeep\n";
+    const result = replaceIssueSection(content, "## issue-42", "new");
+    assert.strictEqual(result, "## issue-42\nnew\n\n## issue-43\nkeep\n");
+  });
+
+  it("replaces a trailing section at end of file", () => {
+    const content = "## issue-42\nold\n";
+    const result = replaceIssueSection(content, "## issue-42", "new");
+    assert.strictEqual(result, "## issue-42\nnew\n");
+  });
+
+  it("appends when the section is missing", () => {
+    const content = "# Agent Memory\n";
+    const result = replaceIssueSection(content, "## issue-42", "new");
+    assert.strictEqual(result, "# Agent Memory\n\n## issue-42\nnew\n");
+  });
+});
+
+describe("manager tool allowlist", () => {
+  it("registers exactly the non-destructive mechanism tools", () => {
+    const deps = stubDeps(null);
+    const names = createManagerTools(deps).map((tool) => tool.name);
+    assert.deepStrictEqual(names, [...MANAGER_TOOL_NAMES]);
+  });
+
+  it("exposes no destructive tools", () => {
+    const deps = stubDeps(null);
+    const names = createManagerTools(deps).map((tool) => tool.name);
+    const destructive = names.filter(
+      (name) =>
+        name.includes("delete") ||
+        name.includes("merge") ||
+        name.includes("force") ||
+        name.includes("label")
+    );
+    assert.deepStrictEqual(destructive, []);
   });
 });

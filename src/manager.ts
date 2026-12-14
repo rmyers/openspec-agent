@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { AgentConfig } from "./config.js";
 import type { AgentStatus } from "./agent.js";
 
@@ -26,6 +27,7 @@ export interface ManagerToolDeps {
   postComment(issueNumber: number, body: string): void;
   commitStatus(status: AgentStatus, taskNumber?: number): void;
   pushBranch(branchName: string): void;
+  memoryPath: string;
 }
 
 const delegateParams = Type.Object({
@@ -237,4 +239,144 @@ export function createPushBranchTool(
       }
     },
   };
+}
+
+const updateMemoryParams = Type.Object({
+  issue_number: Type.Optional(
+    Type.Number({
+      description:
+        "Issue whose section to replace. Required with 'section' unless " +
+        "'full' is given.",
+    })
+  ),
+  section: Type.Optional(
+    Type.String({
+      description:
+        "Full markdown body for the issue's '## issue-<number>' section " +
+        "(without the heading line). Replaces the existing section, or " +
+        "appends it when missing.",
+    })
+  ),
+  full: Type.Optional(
+    Type.String({
+      description:
+        "Complete replacement content for memory.md. Use only to " +
+        "reconstruct the file after loss or corruption.",
+    })
+  ),
+});
+
+export function createUpdateMemoryTool(
+  deps: ManagerToolDeps
+): ToolDefinition<typeof updateMemoryParams> {
+  return {
+    name: "update_memory",
+    label: "Update memory file",
+    description:
+      "Update the global memory file (memory.md). Replace one issue's " +
+      "section with 'issue_number' + 'section', or rewrite the whole file " +
+      "with 'full' (reconstruction after loss only). This is the only file " +
+      "the manager may write.",
+    parameters: updateMemoryParams,
+    execute: async (_toolCallId, params) => {
+      try {
+        if (params.full !== undefined) {
+          writeFileSync(deps.memoryPath, params.full, "utf8");
+          return {
+            content: [{ type: "text", text: "Memory file rewritten" }],
+            details: {},
+          };
+        }
+        if (params.issue_number === undefined || params.section === undefined) {
+          return {
+            content: [
+              {
+                type: "text",
+                text:
+                  "Invalid update: provide 'full', or both 'issue_number' " +
+                  "and 'section'",
+              },
+            ],
+            details: {},
+            isError: true,
+          };
+        }
+        const heading = `## issue-${params.issue_number}`;
+        const existing = existsSync(deps.memoryPath)
+          ? readFileSync(deps.memoryPath, "utf8")
+          : "";
+        const updated = replaceIssueSection(existing, heading, params.section);
+        writeFileSync(deps.memoryPath, updated, "utf8");
+        return {
+          content: [
+            { type: "text", text: `Memory section ${heading} updated` },
+          ],
+          details: {},
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          content: [{ type: "text", text: `Failed to update memory: ${message}` }],
+          details: {},
+          isError: true,
+        };
+      }
+    },
+  };
+}
+
+// replaceIssueSection swaps the body of a '## issue-<n>' section, appending the
+// section when it does not exist yet. Kept pure so it can be unit-tested
+// without the filesystem.
+export function replaceIssueSection(
+  content: string,
+  heading: string,
+  section: string
+): string {
+  const lines = content.split("\n");
+  const start = lines.findIndex((line) => line.trim() === heading);
+  const bodyLines = section.replace(/\n+$/, "").split("\n");
+  if (start === -1) {
+    const trimmed = content.replace(/\n+$/, "");
+    return `${trimmed}\n\n${heading}\n${bodyLines.join("\n")}\n`;
+  }
+  let nextHeading = -1;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i].startsWith("## ")) {
+      nextHeading = i;
+      break;
+    }
+  }
+  const before = lines.slice(0, start + 1);
+  const after = nextHeading === -1 ? [] : lines.slice(nextHeading);
+  const rebuilt = [
+    ...before,
+    ...bodyLines,
+    ...(after.length > 0 ? ["", ...after] : []),
+  ].join("\n");
+  if (content.endsWith("\n") && !rebuilt.endsWith("\n")) {
+    return rebuilt + "\n";
+  }
+  return rebuilt;
+}
+
+// MANAGER_TOOL_NAMES is the non-destructive allowlist for the manager session.
+// Destructive operations (label changes, merges, force-push, deletions) are
+// deliberately absent and must never be added here.
+export const MANAGER_TOOL_NAMES = [
+  "delegate_to_worker",
+  "post_comment",
+  "commit_status",
+  "push_branch",
+  "update_memory",
+] as const;
+
+export function createManagerTools(deps: ManagerToolDeps): ToolDefinition[] {
+  return [
+    createDelegateTool(deps),
+    createPostCommentTool(deps),
+    createCommitStatusTool(deps),
+    createPushBranchTool(deps),
+    createUpdateMemoryTool(deps),
+  ];
 }
