@@ -1,7 +1,159 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
-import { resolveManagerModelName } from "../manager.js";
+import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import {
+  resolveManagerModelName,
+  createDelegateTool,
+  type ManagerToolDeps,
+  type WorkerSession,
+} from "../manager.js";
 import { buildProviderModelIds } from "../agent.js";
+
+interface StubSession extends WorkerSession {
+  calls: string[];
+}
+
+function stubSession(options: {
+  finalText?: string;
+  promptError?: Error;
+}): StubSession {
+  const session: StubSession = {
+    calls: [],
+    prompt: async (text: string) => {
+      session.calls.push(`prompt:${text}`);
+      if (options.promptError) {
+        throw options.promptError;
+      }
+    },
+    getLastAssistantText: () => options.finalText,
+    dispose: () => {
+      session.calls.push("dispose");
+    },
+  };
+  return session;
+}
+
+function stubDeps(
+  session: StubSession | null,
+  createError?: Error
+): ManagerToolDeps {
+  return {
+    createWorkerSession: async (issueNumber: number) => {
+      if (createError) {
+        throw createError;
+      }
+      if (!session) {
+        throw new Error("no stub session");
+      }
+      session.calls.push(`create:${issueNumber}`);
+      return session;
+    },
+  };
+}
+
+async function runDelegate(
+  deps: ManagerToolDeps,
+  params: { issue_number: number; task: string; phase?: "propose" | "apply" | "archive" }
+): Promise<{ text: string; isError?: boolean }> {
+  const tool = createDelegateTool(deps);
+  const result = await tool.execute(
+    "call-1",
+    params,
+    undefined,
+    undefined,
+    {} as ExtensionToolContext
+  );
+  const text = result.content
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join("");
+  return { text, isError: result.isError };
+}
+
+describe("delegate_to_worker tool", () => {
+  it("runs the worker session and returns its final message", async () => {
+    const session = stubSession({ finalText: "proposal created" });
+    const result = await runDelegate(stubDeps(session), {
+      issue_number: 42,
+      task: "run the proposal",
+    });
+
+    assert.strictEqual(result.text, "proposal created");
+    assert.strictEqual(result.isError, undefined);
+    assert.deepStrictEqual(session.calls, [
+      "create:42",
+      "prompt:run the proposal",
+      "dispose",
+    ]);
+  });
+
+  it("reports a placeholder when the worker produced no final message", async () => {
+    const session = stubSession({});
+    const result = await runDelegate(stubDeps(session), {
+      issue_number: 7,
+      task: "do work",
+    });
+
+    assert.strictEqual(result.text, "(worker produced no final message)");
+  });
+
+  it("returns an error result when worker session creation fails", async () => {
+    const result = await runDelegate(
+      stubDeps(null, new Error("boom")),
+      { issue_number: 42, task: "do work" }
+    );
+
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /Worker failed: boom/);
+  });
+
+  it("returns an error result and disposes when the worker prompt fails", async () => {
+    const session = stubSession({ promptError: new Error("prompt blew up") });
+    const result = await runDelegate(stubDeps(session), {
+      issue_number: 42,
+      task: "do work",
+    });
+
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /Worker failed: prompt blew up/);
+    assert.ok(session.calls.includes("dispose"));
+  });
+
+  it("triggers archive cleanup after a successful archive delegation", async () => {
+    const session = stubSession({ finalText: "archived" });
+    const archived: number[] = [];
+    const deps: ManagerToolDeps = {
+      ...stubDeps(session),
+      onArchiveComplete: (issueNumber: number) => {
+        archived.push(issueNumber);
+      },
+    };
+
+    const result = await runDelegate(deps, {
+      issue_number: 42,
+      task: "archive it",
+      phase: "archive",
+    });
+
+    assert.strictEqual(result.text, "archived");
+    assert.deepStrictEqual(archived, [42]);
+  });
+
+  it("does not trigger archive cleanup for other phases", async () => {
+    const session = stubSession({ finalText: "done" });
+    const archived: number[] = [];
+    const deps: ManagerToolDeps = {
+      ...stubDeps(session),
+      onArchiveComplete: (issueNumber: number) => {
+        archived.push(issueNumber);
+      },
+    };
+
+    await runDelegate(deps, { issue_number: 42, task: "apply it", phase: "apply" });
+
+    assert.deepStrictEqual(archived, []);
+  });
+});
 
 describe("resolveManagerModelName", () => {
   it("uses the small model when configured", () => {
