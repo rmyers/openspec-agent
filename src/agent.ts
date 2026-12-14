@@ -10,7 +10,18 @@ import {
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { AgentConfig } from "./config.js";
-import { resolveManagerModelName } from "./manager.js";
+import {
+  buildManagerSystemPrompt,
+  buildSnapshot,
+  createManagerSystemPromptExtension,
+  createManagerTools,
+  MANAGER_CYCLE_INSTRUCTION,
+  MANAGER_TOOL_NAMES,
+  resolveManagerModelName,
+  type ManagerToolDeps,
+  type WorkerSession,
+} from "./manager.js";
+import { memoryFilePath, readMemoryFile, seedMemoryFile } from "./memory.js";
 
 export interface Issue {
   number: number;
@@ -74,11 +85,6 @@ interface RestComment {
   user: { login: string } | null;
   body: string;
   created_at: string;
-}
-
-interface RestPull {
-  node_id: string;
-  head: { ref: string };
 }
 
 // Pi SDK sessions reach the LLM through the credential-injection proxy, which
@@ -156,6 +162,7 @@ export function buildPushCommand(branchName: string): string {
 export class Agent {
   private config: AgentConfig;
   private running = false;
+  private agentLogin: string | null = null;
 
   constructor(config: AgentConfig) {
     this.config = config;
@@ -182,10 +189,113 @@ export class Agent {
   private async pollOnce(): Promise<void> {
     const issues = await this.fetchIssues();
     const filteredIssues = this.filterByMaintainer(issues);
+    const agentLogin = await this.resolveAgentLogin();
+    const path = memoryFilePath(this.config.sessionsDir);
+    seedMemoryFile(path);
+    const memory = readMemoryFile(path);
+    await this.runManagerCycle(filteredIssues, agentLogin, memory);
+  }
 
-    for (const issue of filteredIssues) {
-      await this.processIssue(issue);
+  // resolveAgentLogin fetches the agent's own GitHub account once per process
+  // so the manager can classify its own comments separately from maintainer
+  // feedback.
+  private async resolveAgentLogin(): Promise<string> {
+    if (this.agentLogin === null) {
+      const user = JSON.parse(this.ghApi("/user")) as { login: string };
+      this.agentLogin = user.login;
     }
+    return this.agentLogin;
+  }
+
+  // runManagerCycle starts a fresh manager session for one poll cycle: it
+  // receives the snapshot as its system prompt and decides per issue whether
+  // to delegate work, wait, or record only.
+  private async runManagerCycle(
+    issues: Issue[],
+    agentLogin: string,
+    memory: string | null
+  ): Promise<void> {
+    const snapshot = buildSnapshot({
+      issues,
+      maintainers: this.config.maintainers,
+      agentLogin,
+      memory,
+    });
+    const systemPrompt = buildManagerSystemPrompt({
+      snapshot,
+      githubOwner: this.config.githubOwner,
+      githubRepo: this.config.githubRepo,
+      proxyUrl: this.config.proxyUrl,
+    });
+
+    const { runtime, managerModel } = await this.createModelRuntime();
+    const resourceLoader = await this.createManagerResourceLoader(systemPrompt);
+    const { session } = await createAgentSession({
+      cwd: this.config.repoPath,
+      sessionManager: SessionManager.inMemory(this.config.repoPath),
+      modelRuntime: runtime,
+      resourceLoader,
+      model: managerModel,
+      customTools: createManagerTools(this.createManagerToolDeps()),
+      tools: [...MANAGER_TOOL_NAMES],
+    });
+
+    console.log(`Running manager cycle with ${snapshot.issues.length} issue(s)`);
+    try {
+      await session.prompt(MANAGER_CYCLE_INSTRUCTION);
+      const summary = session.getLastAssistantText();
+      if (summary) {
+        console.log(`Manager cycle summary: ${summary}`);
+      }
+    } finally {
+      session.dispose();
+    }
+  }
+
+  private createManagerResourceLoader(
+    systemPrompt: string
+  ): Promise<DefaultResourceLoader> {
+    const loader = new DefaultResourceLoader({
+      cwd: this.config.repoPath,
+      agentDir: getAgentDir(),
+      extensionFactories: [createManagerSystemPromptExtension(systemPrompt)],
+    });
+    return loader.reload().then(() => loader);
+  }
+
+  private createManagerToolDeps(): ManagerToolDeps {
+    return {
+      createWorkerSession: (issueNumber) => this.createWorkerSession(issueNumber),
+      onArchiveComplete: (issueNumber) => this.cleanupAfterMerge(issueNumber),
+      postComment: (issueNumber, body) => this.postComment(issueNumber, body),
+      commitStatus: (status, taskNumber) => this.commitState(status, taskNumber),
+      pushBranch: (branchName) => this.pushBranch(branchName),
+      ensureBranch: (branchName) => this.ensureBranch(branchName),
+      memoryPath: memoryFilePath(this.config.sessionsDir),
+    };
+  }
+
+  // createWorkerSession builds the per-issue worker session the manager
+  // delegates to: main model, persistent session directory, and issue
+  // attribution on provider requests.
+  private async createWorkerSession(issueNumber: number): Promise<WorkerSession> {
+    const sessionDir = join(this.config.sessionsDir, String(issueNumber));
+    if (!existsSync(sessionDir)) {
+      mkdirSync(sessionDir, { recursive: true });
+    }
+    const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
+    const { runtime, model } = await this.createModelRuntime();
+    const resourceLoader =
+      await this.createIssueAttributionResourceLoader(issueNumber);
+    const { session } = await createAgentSession({
+      cwd: this.config.repoPath,
+      sessionManager,
+      modelRuntime: runtime,
+      resourceLoader,
+      model,
+    });
+    console.log(`Created worker session for issue #${issueNumber}`);
+    return session;
   }
 
   // ghApi invokes the gh CLI against the credential-injection proxy using a
@@ -277,55 +387,19 @@ export class Agent {
     return this.isMaintainer(author);
   }
 
-  private async processIssue(issue: Issue): Promise<void> {
-    console.log(`Processing issue #${issue.number}: ${issue.title}`);
-
-    const branchName = `issue-${issue.number}`;
-    await this.ensureBranch(branchName);
-
-    const state = await this.readState();
-    console.log(`Current state: ${state ? state.status : "none"}`);
-
-    // Determine workflow based on labels
-    const hasPropose = issue.labels.includes("agent:propose");
-    const hasApply = issue.labels.includes("agent:apply");
-    const hasArchive = issue.labels.includes("agent:archive");
-
-    if (hasArchive) {
-      await this.runArchiveWorkflow(issue);
-      await this.commitState("archived");
-      await this.pushBranch(branchName);
-    } else if (hasApply) {
-      await this.runApplyWorkflow(issue);
-      // Check if all tasks are complete and mark PR ready
-      await this.checkAndMarkPRReady(issue);
-      // State will be committed by the apply workflow as tasks complete
-    } else if (hasPropose) {
-      const response = await this.runProposeWorkflow(issue);
-      await this.commentOnIssue(issue, response);
-      await this.commitState("proposed");
-      await this.pushBranch(branchName);
-    } else if (state) {
-      // Resume from existing state if available
-      await this.resumeFromState(state, issue);
-    } else {
-      console.log("No existing state or matching labels, skipping");
-    }
-  }
-
-  private async commentOnIssue(issue: Issue, body: string): Promise<void> {
+  private postComment(issueNumber: number, body: string): void {
     this.ghApi(
-      `/repos/${this.config.githubOwner}/${this.config.githubRepo}/issues/${issue.number}/comments`,
+      `/repos/${this.config.githubOwner}/${this.config.githubRepo}/issues/${issueNumber}/comments`,
       {
         method: "POST",
         input: { body },
-        issueNumber: issue.number,
+        issueNumber,
       }
     );
-    console.log(`Commented on issue #${issue.number}`);
+    console.log(`Commented on issue #${issueNumber}`);
   }
 
-  private async pushBranch(branchName: string): Promise<void> {
+  private pushBranch(branchName: string): void {
     execSync(buildPushCommand(branchName), {
       cwd: this.config.repoPath,
       encoding: "utf8",
@@ -333,72 +407,7 @@ export class Agent {
     console.log(`Pushed branch ${branchName}`);
   }
 
-  private async checkAndMarkPRReady(issue: Issue): Promise<void> {
-    // Check if all tasks in the proposal are complete
-    // For now, we'll assume the apply workflow handles this
-    // In a full implementation, this would check the proposal tasks
-
-    const branchName = `issue-${issue.number}`;
-
-    try {
-      const pulls = JSON.parse(
-        this.ghApi(
-          `/repos/${this.config.githubOwner}/${this.config.githubRepo}/pulls?state=open&per_page=100`,
-          { issueNumber: issue.number }
-        )
-      ) as RestPull[];
-      const pr = pulls.find((candidate) => candidate.head.ref === branchName);
-      if (!pr) {
-        console.log(`No open PR found for branch ${branchName}`);
-        return;
-      }
-
-      this.ghApi("/graphql", {
-        method: "POST",
-        input: {
-          query:
-            "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }",
-          variables: { id: pr.node_id },
-        },
-        issueNumber: issue.number,
-      });
-      console.log(`Marked PR for issue #${issue.number} as ready`);
-
-      // Commit state and push
-      await this.commitState("pr-ready");
-      await this.pushBranch(branchName);
-    } catch (err) {
-      console.log(`Could not mark PR as ready for issue #${issue.number}`);
-    }
-  }
-
-  private async resumeFromState(state: StateInfo, _issue: Issue): Promise<void> {
-    console.log(`Resuming from state: ${state.status}`);
-
-    switch (state.status) {
-      case "proposed":
-        console.log("Proposal already created, waiting for label change or feedback");
-        break;
-      case "pr-created":
-        console.log("PR already created, continuing apply workflow");
-        break;
-      case "applied-task":
-        console.log(`Resuming from task ${state.taskNumber}, continuing apply workflow`);
-        break;
-      case "pr-ready":
-        console.log("PR is ready, waiting for label change to archive");
-        break;
-      case "archived":
-        console.log("Already archived, should clean up");
-        break;
-      default:
-        console.log(`Unknown state: ${state.status}`);
-    }
-
-    // TODO: Implement actual resume logic for each state
-  }
-
-  private async ensureBranch(branchName: string): Promise<void> {
+  private ensureBranch(branchName: string): void {
     const branchExists = this.branchExists(branchName);
 
     if (branchExists) {
@@ -429,7 +438,7 @@ export class Agent {
     }
   }
 
-  private async commitState(status: AgentStatus, taskNumber?: number): Promise<void> {
+  private commitState(status: AgentStatus, taskNumber?: number): void {
     const message = buildStatusCommitMessage(status, taskNumber);
 
     execSync("git add -A", {
@@ -445,29 +454,8 @@ export class Agent {
   }
 
   // Expose for testing and future workflow implementation
-  async testCommitState(status: AgentStatus, taskNumber?: number): Promise<void> {
-    await this.commitState(status, taskNumber);
-  }
-
-  private async readState(): Promise<StateInfo | null> {
-    try {
-      const output = execSync("git log -1 --format=%s", {
-        cwd: this.config.repoPath,
-        encoding: "utf8",
-      });
-
-      const match = output.match(/agent-status:\s*([a-z-]+)(?:-(\d+))?/);
-      if (!match) {
-        return null;
-      }
-
-      const status = match[1] as AgentStatus;
-      const taskNumber = match[2] ? parseInt(match[2], 10) : undefined;
-
-      return { status, taskNumber };
-    } catch {
-      return null;
-    }
+  testCommitState(status: AgentStatus, taskNumber?: number): void {
+    this.commitState(status, taskNumber);
   }
 
   // Builds an inline extension that tags every provider request of the
@@ -531,189 +519,11 @@ export class Agent {
     return model;
   }
 
-  private async createSessionForIssue(issue: Issue): Promise<void> {
-    const sessionDir = join(this.config.sessionsDir, String(issue.number));
-
-    // Ensure session directory exists
-    if (!existsSync(sessionDir)) {
-      mkdirSync(sessionDir, { recursive: true });
-      console.log(`Created session directory: ${sessionDir}`);
-    }
-
-    // Create Pi SDK session with persistent storage
-    const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
-
-    // Configure model runtime with the proxy-backed LLM provider
-    const { runtime: modelRuntime, model } = await this.createModelRuntime();
-
-    const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
-    const { session } = await createAgentSession({
-      cwd: this.config.repoPath,
-      sessionManager,
-      modelRuntime,
-      resourceLoader,
-      model,
-    });
-
-    console.log(`Created Pi session for issue #${issue.number}`);
-
-    // TODO: Use session for workflow operations
-    // For now, just dispose to clean up
-    session.dispose();
-  }
-
-  private async runProposeWorkflow(issue: Issue): Promise<string> {
-    const sessionDir = join(this.config.sessionsDir, String(issue.number));
-
-    // Ensure session directory exists
-    if (!existsSync(sessionDir)) {
-      mkdirSync(sessionDir, { recursive: true });
-    }
-
-    // Create Pi SDK session with persistent storage
-    const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
-
-    // Configure model runtime with the proxy-backed LLM provider
-    const { runtime: modelRuntime, model } = await this.createModelRuntime();
-
-    const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
-    const { session } = await createAgentSession({
-      cwd: this.config.repoPath,
-      sessionManager,
-      modelRuntime,
-      resourceLoader,
-      model,
-    });
-
-    console.log(`Running propose workflow for issue #${issue.number}`);
-
-    // Build the prompt for openspec propose
-    const prompt = `openspec propose issue-${issue.number} ${issue.title}\n\n${issue.body}`;
-
-    // Execute the prompt and wait for completion
-    await session.prompt(prompt);
-
-    // Get the assistant's response
-    const response = session.getLastAssistantText() || "";
-
-    console.log(`Propose workflow completed for issue #${issue.number}`);
-
-    // Dispose session after completion
-    session.dispose();
-
-    return response;
-  }
-
-  private async runApplyWorkflow(issue: Issue): Promise<void> {
-    const sessionDir = join(this.config.sessionsDir, String(issue.number));
-
-    // Ensure session directory exists
-    if (!existsSync(sessionDir)) {
-      mkdirSync(sessionDir, { recursive: true });
-    }
-
-    // Create Pi SDK session with persistent storage
-    const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
-
-    // Configure model runtime with the proxy-backed LLM provider
-    const { runtime: modelRuntime, model } = await this.createModelRuntime();
-
-    const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
-    const { session } = await createAgentSession({
-      cwd: this.config.repoPath,
-      sessionManager,
-      modelRuntime,
-      resourceLoader,
-      model,
-    });
-
-    console.log(`Running apply workflow for issue #${issue.number}`);
-
-    // Create draft PR if it doesn't exist
-    await this.createDraftPR(issue);
-    await this.commitState("pr-created");
-    await this.pushBranch(`issue-${issue.number}`);
-
-    // Build the prompt for openspec apply
-    const prompt = `/openspec-apply-change issue-${issue.number}`;
-
-    // Execute the prompt and wait for completion
-    await session.prompt(prompt);
-
-    console.log(`Apply workflow completed for issue #${issue.number}`);
-
-    // Dispose session after completion
-    session.dispose();
-  }
-
-  private async createDraftPR(issue: Issue): Promise<void> {
-    const branchName = `issue-${issue.number}`;
-
-    try {
-      this.ghApi(
-        `/repos/${this.config.githubOwner}/${this.config.githubRepo}/pulls`,
-        {
-          method: "POST",
-          input: {
-            title: `Apply: issue #${issue.number}`,
-            body: `Resolves #${issue.number}`,
-            head: branchName,
-            base: "main",
-            draft: true,
-          },
-          issueNumber: issue.number,
-        }
-      );
-      console.log(`Created draft PR for issue #${issue.number}`);
-    } catch (err) {
-      // PR might already exist, that's okay
-      console.log(`PR for issue #${issue.number} may already exist`);
-    }
-  }
-
-  private async runArchiveWorkflow(issue: Issue): Promise<void> {
-    const sessionDir = join(this.config.sessionsDir, String(issue.number));
-
-    // Ensure session directory exists
-    if (!existsSync(sessionDir)) {
-      mkdirSync(sessionDir, { recursive: true });
-    }
-
-    // Create Pi SDK session with persistent storage
-    const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
-
-    // Configure model runtime with the proxy-backed LLM provider
-    const { runtime: modelRuntime, model } = await this.createModelRuntime();
-
-    const resourceLoader = await this.createIssueAttributionResourceLoader(issue.number);
-    const { session } = await createAgentSession({
-      cwd: this.config.repoPath,
-      sessionManager,
-      modelRuntime,
-      resourceLoader,
-      model,
-    });
-
-    console.log(`Running archive workflow for issue #${issue.number}`);
-
-    // Build the prompt for openspec archive
-    const prompt = `/openspec-archive-change issue-${issue.number}`;
-
-    // Execute the prompt and wait for completion
-    await session.prompt(prompt);
-
-    console.log(`Archive workflow completed for issue #${issue.number}`);
-
-    // Dispose session after completion
-    session.dispose();
-
-    // Clean up local branch and session after archive
-    await this.cleanupAfterMerge(issue);
-  }
-
-  private async cleanupAfterMerge(issue: Issue): Promise<void> {
-    const branchName = `issue-${issue.number}`;
-    const sessionDir = join(this.config.sessionsDir, String(issue.number));
+  // cleanupAfterMerge is the TS-gated post-archive mechanism: it runs only
+  // after a successful archive delegation, never on manager initiative.
+  private async cleanupAfterMerge(issueNumber: number): Promise<void> {
+    const branchName = `issue-${issueNumber}`;
+    const sessionDir = join(this.config.sessionsDir, String(issueNumber));
 
     try {
       // Delete local branch
@@ -736,26 +546,6 @@ export class Agent {
     } catch (err) {
       console.log(`Session directory ${sessionDir} may not exist`);
     }
-  }
-
-  // Expose for testing
-  async testCreateSession(issue: Issue): Promise<void> {
-    await this.createSessionForIssue(issue);
-  }
-
-  // Expose for testing
-  async testRunProposeWorkflow(issue: Issue): Promise<string> {
-    return await this.runProposeWorkflow(issue);
-  }
-
-  // Expose for testing
-  async testRunApplyWorkflow(issue: Issue): Promise<void> {
-    await this.runApplyWorkflow(issue);
-  }
-
-  // Expose for testing
-  async testRunArchiveWorkflow(issue: Issue): Promise<void> {
-    await this.runArchiveWorkflow(issue);
   }
 }
 

@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionFactory, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { AgentConfig } from "./config.js";
 import type { AgentStatus, Comment, Issue } from "./agent.js";
@@ -27,6 +27,7 @@ export interface ManagerToolDeps {
   postComment(issueNumber: number, body: string): void;
   commitStatus(status: AgentStatus, taskNumber?: number): void;
   pushBranch(branchName: string): void;
+  ensureBranch(branchName: string): void;
   memoryPath: string;
 }
 
@@ -158,6 +159,11 @@ const commitStatusParams = Type.Object({
     ],
     { description: "Workflow state to checkpoint" }
   ),
+  branch_name: Type.String({
+    description:
+      "Issue branch to checkpoint on, e.g. issue-42. The system checks the " +
+      "branch out before committing.",
+  }),
   task_number: Type.Optional(
     Type.Number({
       description: "Task number for applied-task checkpoints",
@@ -173,11 +179,13 @@ export function createCommitStatusTool(
     label: "Commit status checkpoint",
     description:
       "Commit the repository state with an `agent-status:` tag as a coarse " +
-      "resume checkpoint. Follow with push_branch so the checkpoint is " +
-      "recoverable from any machine.",
+      "resume checkpoint. The branch is checked out first, so the " +
+      "checkpoint always lands on the issue branch. Follow with push_branch " +
+      "so the checkpoint is recoverable from any machine.",
     parameters: commitStatusParams,
     execute: async (_toolCallId, params) => {
       try {
+        deps.ensureBranch(params.branch_name);
         deps.commitStatus(params.status, params.task_number);
         return {
           content: [
@@ -187,7 +195,7 @@ export function createCommitStatusTool(
                 params.task_number !== undefined
                   ? `-${params.task_number}`
                   : ""
-              }`,
+              } on ${params.branch_name}`,
             },
           ],
           details: {},
@@ -477,6 +485,24 @@ export interface ManagerPromptInput {
   proxyUrl: string;
 }
 
+// MANAGER_CYCLE_INSTRUCTION is the user prompt that kicks off each manager
+// cycle; the snapshot and rules travel in the system prompt.
+export const MANAGER_CYCLE_INSTRUCTION =
+  "Evaluate every issue in the snapshot against your decision procedure and " +
+  "trust rules. For each issue, either delegate work, take no action, or " +
+  "record only — and update memory with what you did. When every issue is " +
+  "handled, reply with a one-line summary of the actions taken.";
+
+// createManagerSystemPromptExtension replaces the manager session's system
+// prompt with the encoded decision rules and trust boundary.
+export function createManagerSystemPromptExtension(
+  systemPrompt: string
+): ExtensionFactory {
+  return (pi) => {
+    pi.on("before_agent_start", () => ({ systemPrompt }));
+  };
+}
+
 // buildManagerSystemPrompt encodes the manager's decision rules and trust
 // boundary. The snapshot itself is sent as the first user prompt; this text
 // replaces the session's system prompt. Kept pure so it can be unit-tested.
@@ -504,14 +530,14 @@ This is a fresh session for one poll cycle. Your only persistent state is the me
 ## Decision procedure (every cycle, for every issue)
 1. Find the issue's memory entry. If missing, create one.
 2. Compare the entry's last-processed-comment with the maintainer comments in the snapshot.
-3. If there are unprocessed maintainer comments (or memory shows pending work): delegate the appropriate task with delegate_to_worker, then record the outcome in memory with update_memory, and checkpoint progress with commit_status followed by push_branch when workflow state advances.
+3. If there are unprocessed maintainer comments (or memory shows pending work): delegate the appropriate task with delegate_to_worker, then record the outcome in memory with update_memory, and checkpoint progress with commit_status (always pass branch_name) followed by push_branch when workflow state advances.
 4. If memory shows the work is done and there is no new unprocessed maintainer feedback: take NO action for that issue. Do not re-post comments, do not re-delegate.
 5. When done, ensure memory reflects everything you did: phases, processed comment ids, pending work, and errors.
 
 ## Workflow playbook
-- Label \`agent:propose\`, no proposal yet: delegate a task to run \`openspec propose issue-<number> <title>\` with the issue body on branch \`issue-<number>\` (create the branch if needed). When the worker reports the proposal, post_comment with the proposal content and task outline plus a reminder to review and change the label to \`agent:apply\` when ready, then commit_status "proposed" and push_branch.
-- Label \`agent:propose\`, proposal posted, new unprocessed maintainer feedback: delegate proposal revision including the feedback verbatim in the task prompt. Then post_comment with the updated proposal, commit_status "proposed", push_branch.
-- Label \`agent:apply\`: delegate implementation: ensure branch \`issue-<number>\`, create a draft PR if none exists (title "Apply: issue #<number>", body "Resolves #<number>", base main, draft), commit_status "pr-created", push_branch, then run \`/openspec-apply-change issue-<number>\` committing each completed task with \`agent-status: applied-task-<N>\` and pushing after each commit. When all tasks are complete, mark the PR ready for review, commit_status "pr-ready", push_branch.
+- Label \`agent:propose\`, no proposal yet: delegate a task to run \`openspec propose issue-<number> <title>\` with the issue body on branch \`issue-<number>\` (create the branch if needed). When the worker reports the proposal, post_comment with the proposal content and task outline plus a reminder to review and change the label to \`agent:apply\` when ready, then commit_status "proposed" with branch_name \`issue-<number>\` and push_branch.
+- Label \`agent:propose\`, proposal posted, new unprocessed maintainer feedback: delegate proposal revision including the feedback verbatim in the task prompt. Then post_comment with the updated proposal, commit_status "proposed" with branch_name, push_branch.
+- Label \`agent:apply\`: delegate implementation: ensure branch \`issue-<number>\`, create a draft PR if none exists (title "Apply: issue #<number>", body "Resolves #<number>", base main, draft), commit_status "pr-created" with branch_name, push_branch, then run \`/openspec-apply-change issue-<number>\` committing each completed task with \`agent-status: applied-task-<N>\` and pushing after each commit. When all tasks are complete, mark the PR ready for review, commit_status "pr-ready" with branch_name, push_branch.
 - Label \`agent:archive\`: delegate with phase "archive" to run \`/openspec-archive-change issue-<number>\` to merge and archive. Post-merge cleanup is handled automatically by the system; do not attempt deletions yourself.
 - Worker gh calls must carry issue attribution: \`gh api -H "X-Issue-Number: <number>" <proxyUrl>/...\`.
 

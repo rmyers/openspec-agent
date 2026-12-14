@@ -69,6 +69,7 @@ function stubDeps(
     postComment: () => {},
     commitStatus: () => {},
     pushBranch: () => {},
+    ensureBranch: () => {},
     memoryPath: join(tempSessionsDir(), "memory.md"),
   };
 }
@@ -272,26 +273,29 @@ describe("post_comment tool", () => {
 });
 
 describe("commit_status tool", () => {
-  it("commits the status through the deps mechanism", async () => {
+  it("checks out the branch and commits the status through the deps mechanism", async () => {
     const committed: Array<[string, number | undefined]> = [];
+    const checkedOut: string[] = [];
     const deps = {
       ...stubDeps(null),
       commitStatus: (s: string, t?: number) => committed.push([s, t]),
+      ensureBranch: (b: string) => checkedOut.push(b),
     };
     const tool = createCommitStatusTool(deps);
 
     const result = await tool.execute(
       "call-1",
-      { status: "applied-task", task_number: 3 },
+      { status: "applied-task", task_number: 3, branch_name: "issue-42" },
       undefined,
       undefined,
       {} as ExtensionToolContext
     );
 
+    assert.deepStrictEqual(checkedOut, ["issue-42"]);
     assert.deepStrictEqual(committed, [["applied-task", 3]]);
     assert.match(
       (result.content[0] as { text: string }).text,
-      /Committed agent-status: applied-task-3/
+      /Committed agent-status: applied-task-3 on issue-42/
     );
   });
 
@@ -305,7 +309,7 @@ describe("commit_status tool", () => {
 
     await tool.execute(
       "call-1",
-      { status: "proposed" },
+      { status: "proposed", branch_name: "issue-42" },
       undefined,
       undefined,
       {} as ExtensionToolContext
@@ -325,7 +329,7 @@ describe("commit_status tool", () => {
 
     const result = await tool.execute(
       "call-1",
-      { status: "proposed" },
+      { status: "proposed", branch_name: "issue-42" },
       undefined,
       undefined,
       {} as ExtensionToolContext
