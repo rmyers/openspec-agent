@@ -91,6 +91,30 @@ export function createAttributionExtensionFactory(
   };
 }
 
+// Workflow stages that compact the session when they complete. The archive
+// stage is excluded: its session is deleted immediately afterward by cleanup.
+export type CompactionStage = "propose" | "apply";
+
+const STAGE_COMPACTION_INSTRUCTIONS: Record<CompactionStage, string> = {
+  propose:
+    "Summarize the completed propose stage of this workflow. Focus on: the " +
+    "OpenSpec change created (name and purpose), the key design decisions " +
+    "made, and the task outline from tasks.md.",
+  apply:
+    "Summarize the completed apply stage of this workflow. Focus on: tasks " +
+    "completed, files changed, branch and PR state, and any remaining work.",
+};
+
+// buildStageCompactionInstructions returns the stage-specific instructions
+// passed to session.compact() when a workflow stage completes, so the summary
+// carries what the next stage needs. Kept pure so it can be unit-tested
+// without the SDK.
+export function buildStageCompactionInstructions(
+  stage: CompactionStage
+): string {
+  return STAGE_COMPACTION_INSTRUCTIONS[stage];
+}
+
 interface RestIssue {
   number: number;
   title: string;
