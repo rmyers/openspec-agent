@@ -87,17 +87,18 @@ export function createDelegateTool(
         const text = session.getLastAssistantText() ?? "";
 
         // Compact the session at the stage boundary so later stages start
-        // from a focused summary. Failures are logged and never block the
-        // workflow.
-        if (params.phase === "propose") {
+        // from a focused summary. The archive stage is excluded: its session
+        // is deleted immediately afterward by cleanup. Failures are logged
+        // and never block the workflow.
+        if (params.phase === "propose" || params.phase === "apply") {
           try {
-            await session.compact(buildStageCompactionInstructions("propose"));
+            await session.compact(buildStageCompactionInstructions(params.phase));
             console.log(
-              `Compacted session for issue #${params.issue_number} after propose stage`
+              `Compacted session for issue #${params.issue_number} after ${params.phase} stage`
             );
           } catch (err) {
             console.error(
-              `Compaction failed after propose stage for issue #${params.issue_number}:`,
+              `Compaction failed after ${params.phase} stage for issue #${params.issue_number}:`,
               err
             );
           }
