@@ -36,7 +36,7 @@ The manager SHALL delegate issue work to per-issue worker sessions rather than p
 - **THEN** the failure is returned to the manager so it can record the error in memory
 
 ### Requirement: Deterministic refusal of unjustified delegation
-The system SHALL refuse a delegation when the issue's snapshot state proves the workflow is waiting on the maintainer: an `agent:propose` issue whose proposal is already posted (branch checkpoint `proposed` or an agent comment) and which has no maintainer comments to process. A refused delegation SHALL NOT start a worker session; the refusal SHALL explain the waiting state and direct the manager to record it and take no action. The guard SHALL NOT refuse delegations it cannot prove unjustified (missing memory, truncated comment history, other phases).
+The system SHALL refuse a delegation when the issue's snapshot state proves the workflow is waiting on the maintainer: an `agent:propose` issue whose proposal is already posted (branch checkpoint `proposed` or an agent comment) and which has no maintainer comments to process. A refused delegation SHALL NOT start a worker session; the refusal SHALL direct the manager to record the waiting state and take no action.
 
 #### Scenario: Delegation refused for a waiting issue
 - **GIVEN** issue 42 is labeled `agent:propose`, its branch checkpoint is `proposed`, and its only comment is the agent's own proposal comment
@@ -47,6 +47,11 @@ The system SHALL refuse a delegation when the issue's snapshot state proves the 
 - **GIVEN** issue 42 is labeled `agent:propose` with a `proposed` checkpoint and a maintainer comment
 - **WHEN** the manager delegates proposal revision work for issue 42
 - **THEN** the delegation is not refused and the worker session runs
+
+#### Scenario: Guard stays out of unprovable states
+- **GIVEN** the comment history was truncated, the issue is in the apply or archive phase, or no proposal has been posted yet
+- **WHEN** the manager delegates work for the issue
+- **THEN** the delegation is not refused, so first proposals, retries after failures, and feedback processing remain possible
 
 ### Requirement: Manager records outcomes in memory
 After each decision and delegated task, the manager SHALL update shared memory: mark comments as processed, update the workflow phase, and record errors.

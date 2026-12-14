@@ -54,7 +54,7 @@ The agent processes GitHub issues through three workflow phases — **Propose** 
   +---------------------+  Polls GitHub; builds a snapshot of open
   | MANAGER SESSION     |  agent-labeled issues: labels, comment authors
   | fresh per cycle     |  (maintainer / agent / other), capped comment
-  | SMALL_MODEL_NAME    |  history, memory contents, and branch
+  | SMALL_MODEL_NAME    |  history with ids, memory contents, and branch
   +---------------------+  agent-status checkpoints
          |
          |  .pi/sessions/memory.md (global, never committed)
@@ -67,6 +67,8 @@ The agent processes GitHub issues through three workflow phases — **Propose** 
          |  trigger work; the agent's own comments never retrigger;
          |  ambiguous state -> record-and-wait; stays inside the
          |  workflow (no label changes, self-merges, or deletions)
+         |  delegate_to_worker carries a deterministic guard that
+         |  refuses delegations the snapshot proves unjustified
          v
   +---------------------+  delegate_to_worker tool (task prompt +
   | WORKER SESSION      |  issue number); worker runs on MODEL_NAME
@@ -90,6 +92,18 @@ Workflow phases and their labels are unchanged; what changed is who decides:
 the manager LLM loop replaces the hardcoded label/state branching in
 TypeScript, and memory.md replaces the single `agent-status:` scalar as the
 fine-grained state.
+
+Waiting states are enforced twice, because the manager runs on a small model
+whose judgment is not fully reliable. The prompt tells the manager to take no
+action while an issue waits on the maintainer, and `delegate_to_worker`
+carries a deterministic guard (`delegationGuardReason`) that refuses any
+delegation the snapshot proves unjustified: an `agent:propose` issue whose
+proposal is already posted (branch checkpoint `proposed` or an agent comment)
+with no maintainer comments to process. A refused delegation starts no worker
+session; the refusal tells the manager to record `phase: waiting` and move on.
+The guard only fires when the state is provable — full comment history
+visible, propose phase — so first proposals, retries after worker failures,
+and feedback processing are never blocked.
 
 ## Key Design Decisions
 
