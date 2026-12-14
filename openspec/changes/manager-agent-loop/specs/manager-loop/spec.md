@@ -46,6 +46,18 @@ After each decision and delegated task, the manager SHALL update shared memory: 
 - **WHEN** a delegated task fails
 - **THEN** the manager records the error in memory so subsequent cycles account for it
 
+### Requirement: Manager processes one task at a time and reports outcomes
+The manager SHALL process issue work sequentially: it SHALL complete a single task, record its outcome in memory, and report the outcome before starting the next task. It SHALL NOT issue parallel or interleaved delegations. Its cycle report SHALL state what was done for each issue, or that no action was needed.
+
+#### Scenario: Sequential delegation across issues
+- **GIVEN** two issues both need work
+- **WHEN** the manager processes them
+- **THEN** it delegates the first task, records and reports its outcome, and only then delegates the second
+
+#### Scenario: Outcome reported after delegation
+- **WHEN** a delegated task completes
+- **THEN** the manager records the outcome in memory and states it in its cycle report
+
 ### Requirement: No duplicate issue comments
 The manager SHALL NOT post an issue comment for work that memory shows as already posted, unless responding to new unprocessed maintainer feedback.
 

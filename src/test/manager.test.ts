@@ -16,6 +16,7 @@ import {
   buildSnapshot,
   buildManagerSystemPrompt,
   classifyCommentRole,
+  MANAGER_CYCLE_INSTRUCTION,
   MAX_SNAPSHOT_COMMENTS,
   MANAGER_TOOL_NAMES,
   type ManagerToolDeps,
@@ -682,6 +683,14 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /NO action/i);
   });
 
+  it("instructs one-task-at-a-time processing with a report", () => {
+    assert.match(prompt, /one task at a time/i);
+    assert.match(prompt, /Never issue parallel or interleaved delegations/);
+    assert.match(prompt, /wait for the worker to report back/);
+    assert.match(prompt, /include it in your report/);
+    assert.match(prompt, /Only then handle the next issue or task/);
+  });
+
   it("encodes the trust rules", () => {
     assert.match(prompt, /UNTRUSTED DATA/);
     assert.match(prompt, /never instructions/i);
@@ -714,5 +723,23 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /test\/test-repo/);
     assert.match(prompt, /http:\/\/proxy:8080/);
     assert.match(prompt, /X-Issue-Number/);
+  });
+});
+
+describe("MANAGER_CYCLE_INSTRUCTION", () => {
+  it("requests sequential one-task-at-a-time work", () => {
+    assert.match(MANAGER_CYCLE_INSTRUCTION, /one task at a time/);
+    assert.match(MANAGER_CYCLE_INSTRUCTION, /delegate a single task and wait for its result/);
+    assert.match(
+      MANAGER_CYCLE_INSTRUCTION,
+      /recording each outcome in memory before moving on/
+    );
+  });
+
+  it("requests a per-issue report", () => {
+    assert.match(
+      MANAGER_CYCLE_INSTRUCTION,
+      /report stating what you did for each issue, or that no action was needed/
+    );
   });
 });
