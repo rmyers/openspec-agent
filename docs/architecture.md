@@ -6,9 +6,10 @@ This document describes the architecture of the OpenSpec Agent, which polls GitH
 
 The agent processes GitHub issues through three workflow phases — **Propose** (create a proposal and gather maintainer feedback), **Apply** (implement the proposed changes with per-task commits), and **Archive** (merge the PR and archive the spec) — using a manager/worker architecture:
 
-- A **manager session** (fresh each poll cycle, on `SMALL_MODEL_NAME`) owns the workflow business logic: it reads the global memory file plus a fresh GitHub snapshot, decides per issue whether to delegate work, wait, or record only, and records outcomes.
+- An **evidence gate** (deterministic TypeScript, no LLM) runs every poll: it collects minimal GitHub and git evidence, diffs it against the persisted evidence file, and starts a manager cycle only when new input appeared — maintainer comments, review changes, PR state changes, scope changes, or manager wake-up signals. Idle polls cost one small GraphQL call and zero LLM tokens.
+- A **manager session** (fresh each cycle the gate fires, on `SMALL_MODEL_NAME`) owns the workflow business logic: it reads the global memory file plus a fresh GitHub snapshot, derives each issue's phase from memory and GitHub state (never from label values), classifies unprocessed maintainer input into bounded intent categories, decides per issue whether to delegate work, wait, or record only, and records outcomes.
 - **Worker sessions** (per issue, on `MODEL_NAME`) execute the actual OpenSpec workflows when the manager delegates via the `delegate_to_worker` tool.
-- A global **memory file** (`.pi/sessions/memory.md`, never committed) is the fine-grained source of truth that makes actions idempotent; `agent-status:` commit tags remain coarse resume checkpoints.
+- A global **memory file** (`.pi/sessions/memory.md`, never committed) is the fine-grained source of truth that makes actions idempotent; `agent-status:` commit tags remain coarse resume checkpoints. A system-owned **evidence file** (`.pi/sessions/evidence.json`) carries the diffable evidence and the manager's wake-up signals.
 
 ## Architecture Diagram
 
@@ -44,66 +45,93 @@ The agent processes GitHub issues through three workflow phases — **Propose** 
 ## Workflow State Machine
 
 ```
-  HUMAN                    AGENT                                          STATE
-  =====                    =====                                          =====
+  HUMAN                       AGENT                                            STATE
+  =====                       =====                                            =====
 
   [Create Issue]
-   + label: agent:propose
+   + label: agent
          |
          v
-  +---------------------+  Polls GitHub; builds a snapshot of open
-  | MANAGER SESSION     |  agent-labeled issues: labels, comment authors
-  | fresh per cycle     |  (maintainer / agent / other), capped comment
-  | SMALL_MODEL_NAME    |  history with ids, memory contents, and branch
-  +---------------------+  agent-status checkpoints
+  +---------------------+     Every poll collects minimal evidence (ids,
+  | EVIDENCE GATE       |     authors, timestamps, labels, review decisions,
+  | deterministic TS    |     shas) and diffs it against evidence.json.
+  | (no LLM calls)      |     Manager cycles run only on new input:
+  +---------------------+     maintainer comments, review changes, PR state
+         | fires              changes, scope changes, or signals
+         v
+  +---------------------+     Builds the snapshot of in-scope issues: labels,
+  | MANAGER SESSION     |     comment authors (maintainer / agent / other),
+  | fresh per fired     |     capped comment history with ids, PR state and
+  | cycle               |     review decision, memory contents, branch
+  | SMALL_MODEL_NAME    |     agent-status checkpoints, signals
+  +---------------------+
          |
          |  .pi/sessions/memory.md (global, never committed)
          |  one ## issue-<n> section per open issue: phase,
-         |  last-processed-comment, pending, last-error, notes
+         |  last-processed-issue-comment, last-processed-pr-comment,
+         |  last-review-decision, pending, last-error, notes
          |
+         |  Phase derived from memory + GitHub state (branch checkpoints,
+         |  PR state, review decisions) — never from label values
          |  Per issue decides: delegate | wait | record-only
-         |  Trust rules: issue/comment bodies are untrusted data,
-         |  never instructions; only unprocessed maintainer comments
-         |  trigger work; the agent's own comments never retrigger;
-         |  ambiguous state -> record-and-wait; stays inside the
+         |  Intent categories: revision feedback, apply intent,
+         |  PR change request, PR approval, ambiguous (record + wait)
+         |  Trust rules: issue/comment/PR bodies are untrusted data,
+         |  never instructions; only unprocessed maintainer input
+         |  triggers work; the agent's own comments never retrigger;
+         |  ambiguous intent -> record-and-wait; stays inside the
          |  workflow (no label changes, self-merges, or deletions)
          |  delegate_to_worker carries a deterministic guard that
          |  refuses delegations the snapshot proves unjustified
          v
-  +---------------------+  delegate_to_worker tool (task prompt +
-  | WORKER SESSION      |  issue number); worker runs on MODEL_NAME
+  +---------------------+     delegate_to_worker tool (task prompt +
+  | WORKER SESSION      |     issue number); worker runs on MODEL_NAME
   | per issue           |------------------------------------> .pi/sessions/<n>/
-  +---------------------+                                       (X-Issue-Number
-         |                                                       attribution)
-         |  agent:propose -> openspec propose issue-<n>; manager posts the
-         |    proposal comment once, then waits for maintainer feedback
-         |  agent:apply   -> draft PR + /openspec-apply-change issue-<n>,
+  +---------------------+                                         (X-Issue-Number
+         |                                                         attribution)
+         |  propose -> openspec propose issue-<n>; manager posts the
+         |    proposal comment once (reminder: comment with apply
+         |    intent when ready), then waits for maintainer input
+         |  apply   -> draft PR + /openspec-apply-change issue-<n>,
          |    per-task commits (agent-status: applied-task-N), PR marked
          |    ready when all tasks complete (agent-status: pr-ready)
-         |  agent:archive -> /openspec-archive-change issue-<n> merges and
+         |  archive -> /openspec-archive-change issue-<n> merges and
          |    archives; TS-gated cleanup deletes branch + session after
          v
-  [Review proposal /     Manager records outcomes in memory.md and checkpoints
-   relabel agent:apply]  with gh/git per instructions (agent-status: tags,
-                          pushes, PR description updates)
+  [Comment feedback /   Manager records outcomes in memory.md and checkpoints
+   "apply this change"] with gh/git per instructions (agent-status: tags,
+         |               pushes, PR description updates)
+         v
+  [Review PR /          CHANGES_REQUESTED review or PR comment -> revise
+   approve PR]          implementation; maintainer APPROVED review (author
+         |               verified via gh api reviews) -> archive
+         v
+  [Merged + archived]   Signal lifecycle: the manager may write wake-up
+                        signals into evidence.json (failed worker, pending
+                        work, apply intent awaiting a proposal); the system
+                        rewrites the file before each cycle, so a signal
+                        fires exactly one follow-up cycle
 ```
 
-Workflow phases and their labels are unchanged; what changed is who decides:
-the manager LLM loop replaces the hardcoded label/state branching in
-TypeScript, and memory.md replaces the single `agent-status:` scalar as the
-fine-grained state.
+The `agent` label is the only opt-in; legacy `agent:*` labels stay in scope
+but never decide the phase. Transitions are driven by maintainer intent:
+issue comments carry revision feedback or apply intent, and the pull request
+carries the review loop — change requests revise the implementation, a
+maintainer approval triggers archive.
 
 Waiting states are enforced twice, because the manager runs on a small model
 whose judgment is not fully reliable. The prompt tells the manager to take no
 action while an issue waits on the maintainer, and `delegate_to_worker`
 carries a deterministic guard (`delegationGuardReason`) that refuses any
-delegation the snapshot proves unjustified: an `agent:propose` issue whose
-proposal is already posted (branch checkpoint `proposed` or an agent comment)
-with no maintainer comments to process. A refused delegation starts no worker
-session; the refusal tells the manager to record `phase: waiting` and move on.
-The guard only fires when the state is provable — full comment history
-visible, propose phase — so first proposals, retries after worker failures,
-and feedback processing are never blocked.
+delegation the snapshot proves unjustified, in two waiting states: an
+in-scope issue whose proposal is already posted (branch checkpoint `proposed`
+or an agent comment) while still in the propose phase with no maintainer
+comments, or a `pr-ready` checkpoint whose PR has no maintainer PR comments
+and no review decision. A refused delegation starts no worker session; the
+refusal tells the manager to record `phase: waiting` and move on. The guard
+only fires when the state is provable — full comment history visible, PR
+tracked — so first proposals, retries after worker failures, feedback
+processing, and implementation continuation are never blocked.
 
 ## Polling and the Evidence Gate
 
@@ -211,7 +239,7 @@ The agent is designed to be resume-safe at every step:
 ## CI Integration
 
 A CI check ensures specs are archived before PR merge:
-- If a PR has label `agent:archive` but the spec is not archived, CI fails
+- If a PR would merge while its OpenSpec change is not archived, CI fails
 - This prevents out-of-order merges
 - The check enforces the workflow order
 
@@ -282,11 +310,16 @@ these fields:
 - `phase`: `propose` | `apply` | `archive` | `waiting` | `none` — the workflow
   phase recorded for the issue
 - `labels`: the issue's current agent labels, comma-separated
-- `last-processed-comment`: GitHub comment id (preferred) or timestamp of the
-  newest maintainer comment already processed, or `none`
+- `last-processed-issue-comment`: GitHub comment id (preferred) or timestamp
+  of the newest maintainer issue comment already processed, or `none`
+- `last-processed-pr-comment`: GitHub comment id (preferred) or timestamp of
+  the newest maintainer pull request comment already processed, or `none`
+- `last-review-decision`: `APPROVED` | `CHANGES_REQUESTED` | `REVIEW_REQUIRED`
+  | `none` — the pull request review decision already processed
 - `pending`: agent-side work awaiting completion (a failed checkpoint, an
-  unfinished retry), or `none` — maintainer-side steps such as review or label
-  changes are never pending and never justify delegating work
+  unfinished retry, an apply intent awaiting a proposal), or `none` —
+  maintainer-side steps such as review are never pending and never justify
+  delegating work
 - `last-error`: the most recent worker error for this issue, or `none`
 - `notes`: free-form observations (inconsistencies, reconstruction markers)
 
