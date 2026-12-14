@@ -54,7 +54,7 @@ The system SHALL refuse a delegation when the issue's snapshot state proves the 
 - **THEN** the delegation is not refused, so first proposals, retries after failures, and feedback processing remain possible
 
 ### Requirement: Manager records outcomes in memory
-After each decision and delegated task, the manager SHALL update shared memory: mark comments as processed, update the workflow phase, and record errors.
+After each decision and delegated task, the manager SHALL update shared memory: mark comments as processed, update the workflow phase, and record errors. When a cycle produces no new facts, the manager SHALL NOT rewrite memory entries that are already accurate.
 
 #### Scenario: Memory updated after delegation
 - **WHEN** the manager delegates work for an issue
@@ -64,8 +64,13 @@ After each decision and delegated task, the manager SHALL update shared memory: 
 - **WHEN** a delegated task fails
 - **THEN** the manager records the error in memory so subsequent cycles account for it
 
+#### Scenario: No-op cycle leaves memory untouched
+- **GIVEN** the manager evaluated every issue, took no action, and found no new comments or errors
+- **WHEN** the cycle ends
+- **THEN** memory entries are left as they were
+
 ### Requirement: Manager processes one task at a time and reports outcomes
-The manager SHALL process issue work sequentially: it SHALL complete a single task, record its outcome in memory, and report the outcome before starting the next task. It SHALL NOT issue parallel or interleaved delegations. Its cycle report SHALL state what was done for each issue, or that no action was needed.
+The manager SHALL process issue work sequentially: it SHALL complete a single task, record its outcome in memory, and report the outcome before starting the next task. It SHALL NOT issue parallel or interleaved delegations. Its cycle report SHALL be minimal: exactly one line per issue stating what was done or that no action was needed, with a one-clause reason. It SHALL NOT narrate reasoning or restate snapshot data.
 
 #### Scenario: Sequential delegation across issues
 - **GIVEN** two issues both need work
@@ -75,6 +80,11 @@ The manager SHALL process issue work sequentially: it SHALL complete a single ta
 #### Scenario: Outcome reported after delegation
 - **WHEN** a delegated task completes
 - **THEN** the manager records the outcome in memory and states it in its cycle report
+
+#### Scenario: No-action cycle reports one line per issue
+- **GIVEN** every issue in the snapshot needs no action
+- **WHEN** the manager replies with its cycle report
+- **THEN** the report contains exactly one line per issue with a one-clause reason, and no reasoning narration or restated snapshot data
 
 ### Requirement: No duplicate issue comments
 The manager SHALL NOT post an issue comment for work that memory shows as already posted, unless responding to new unprocessed maintainer feedback.

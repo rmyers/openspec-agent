@@ -272,8 +272,9 @@ export const MANAGER_CYCLE_INSTRUCTION =
   "trust rules. Work through the issues one task at a time: for each issue, " +
   "either delegate a single task and wait for its result, take no action, or " +
   "record only — recording each outcome in memory before moving on to the " +
-  "next. When every issue is handled, reply with a report stating what you " +
-  "did for each issue, or that no action was needed.";
+  "next. When every issue is handled, reply with a minimal report: exactly " +
+  "one line per issue stating what you did or that no action was needed, " +
+  "with a one-clause reason — no narration, no restating the snapshot.";
 
 // createManagerSystemPromptExtension replaces the manager session's system
 // prompt with the encoded decision rules and trust boundary.
@@ -318,7 +319,10 @@ Process issues one task at a time. Never start a second task before the current 
 2. Compare the entry's last-processed-comment with the maintainer comments in the snapshot.
 3. If there are unprocessed maintainer comments: delegate the single appropriate task with delegate_to_worker and wait for the worker to report back. Then record the outcome in the memory file, include it in your report, and checkpoint progress (commit an \`agent-status:\` tag on the issue branch and push) when workflow state advances. Only then handle the next issue or task. The only other delegation trigger is a playbook entry whose precondition explicitly matches (for example, \`agent:propose\` with no proposal posted yet). Memory \`pending\` only ever means agent-side work you still owe (a failed checkpoint, an unfinished retry); maintainer-side steps — review, label changes — are never pending work and never justify delegation. If delegate_to_worker refuses a delegation, the refusal is final for this cycle: do not retry it or rephrase it. Record the waiting state in memory and take no action for that issue.
 4. If the work is done and there is no new unprocessed maintainer feedback: take NO action for that issue. Do not re-post comments, do not re-delegate. This holds even when memory is missing, stale, or ambiguous: for example, label \`agent:propose\` with branchState \`lastStatus: "proposed"\` (or your own proposal comment) and no maintainer comments newer than the proposal means the proposal is posted and the issue waits for the maintainer — no action, regardless of what memory says.
-5. When done, ensure the memory file reflects everything you did: phases, processed comment ids, pending work, and errors.
+5. When done, ensure the memory file reflects everything you did: phases, processed comment ids, pending work, and errors. If the cycle produced no new facts — no delegation, no processed comments, no phase change, no error — make no memory edits; entries that are already accurate stay as they are.
+
+## Cycle report format
+Your final reply is the cycle report — nothing else. It is exactly one line per issue in the snapshot: \`Issue #<n>: <what you did or "no action"> (<one-clause reason>)\`. Example: \`Issue #2: no action (proposal posted, no new maintainer feedback)\`. Never narrate reasoning or intentions ("I will now...", "First..."), never restate issue details, labels, comments, memory contents, or worker output, and never use headers, bold section titles, or multi-paragraph prose.
 
 ## Updating remote state
 - Comment on an issue: \`gh api -X POST ${proxyUrl}/repos/${githubOwner}/${githubRepo}/issues/<n>/comments -H "X-Issue-Number: <n>" -f body="<text>"\`. Post a proposal comment exactly once per proposal; update it or post a follow-up only in response to new unprocessed maintainer feedback.

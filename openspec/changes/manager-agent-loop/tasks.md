@@ -45,6 +45,7 @@ model violates the prompt-only guardrails. Harden waiting states deterministical
 - [x] 7.2 Include GitHub comment ids in snapshot comments so `last-processed-comment` can be recorded deterministically; update `Comment`/`SnapshotComment` types, `fetchComments`, `buildSnapshot`, test fixtures, and the memory template wording; verify with unit tests
 - [x] 7.3 Harden the manager prompt and memory guidance: delegation triggers limited to unprocessed maintainer comments and explicit playbook preconditions; `pending` restricted to agent-side work (maintainer-side waits like label changes are never pending); an explicit waiting-state playbook entry for `agent:propose` (no action, no delegation, no comment); a branchState-based no-action rule that holds even when memory is missing or stale; handling of tool refusals; verify with prompt unit tests
 - [x] 7.4 Update `docs/architecture.md` (delegation guard in the manager/worker diagram and design decisions) and run `npm run lint && npm run typecheck && npm test`
+- [x] 7.5 Cut manager verbosity on no-op cycles: a minimal cycle-report format (exactly one line per issue, no reasoning narration, no restated snapshot or worker output) and a no-new-facts rule that skips memory rewrites; verify with prompt unit tests
 
 ## Workflow follow-up
 

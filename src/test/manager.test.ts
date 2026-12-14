@@ -582,6 +582,19 @@ describe("buildManagerSystemPrompt", () => {
     );
   });
 
+  it("requires a minimal one-line-per-issue cycle report", () => {
+    assert.match(prompt, /## Cycle report format/);
+    assert.match(prompt, /exactly one line per issue in the snapshot/);
+    assert.match(prompt, /Never narrate reasoning or intentions/);
+    assert.match(prompt, /never restate issue details/);
+    assert.match(prompt, /never use headers, bold section titles, or multi-paragraph prose/);
+  });
+
+  it("skips memory edits when the cycle produced no new facts", () => {
+    assert.match(prompt, /no new facts/);
+    assert.match(prompt, /make no memory edits/);
+  });
+
   it("instructs one-task-at-a-time processing with a report", () => {
     assert.match(prompt, /one task at a time/i);
     assert.match(prompt, /Never issue parallel or interleaved delegations/);
@@ -652,7 +665,8 @@ describe("MANAGER_CYCLE_INSTRUCTION", () => {
   it("requests a per-issue report", () => {
     assert.match(
       MANAGER_CYCLE_INSTRUCTION,
-      /report stating what you did for each issue, or that no action was needed/
+      /exactly one line per issue stating what you did or that no action was needed/
     );
+    assert.match(MANAGER_CYCLE_INSTRUCTION, /no narration, no restating the snapshot/);
   });
 });
