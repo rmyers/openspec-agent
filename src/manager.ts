@@ -114,6 +114,16 @@ export type CommentRole = "maintainer" | "agent" | "other";
 
 export const MAX_SNAPSHOT_COMMENTS = 20;
 
+// isInScopeIssue decides whether an issue is in the workflow's scope: it
+// carries the `agent` label, or a legacy `agent:*` label. The workflow phase
+// is never derived from label values. Kept pure so it can be unit-tested.
+export function isInScopeIssue(labels: string[]): boolean {
+  return (
+    labels.includes("agent") ||
+    labels.some((label) => label.startsWith("agent:"))
+  );
+}
+
 export interface SnapshotComment {
   id: number;
   author: string;

@@ -1,0 +1,224 @@
+import type { AgentStatus } from "./agent.js";
+import { isInScopeIssue } from "./manager.js";
+
+export const EVIDENCE_FILE_NAME = "evidence.json";
+export const EVIDENCE_VERSION = 2;
+
+// Evidence carries only identifiers, authors, timestamps, labels, states,
+// review decisions, and shas — never comment or issue body text.
+export interface EvidenceComment {
+  id: number;
+  author: string;
+  createdAt: string;
+}
+
+export interface EvidencePR {
+  number: number;
+  state: string;
+  merged: boolean;
+  reviewDecision: string | null;
+  headRefName: string;
+  headSha: string;
+  comments: EvidenceComment[];
+}
+
+export interface EvidenceBranch {
+  localSha: string | null;
+  remoteSha: string | null;
+  lastStatus: AgentStatus | null;
+}
+
+export interface EvidenceIssue {
+  labels: string[];
+  comments: EvidenceComment[];
+  prComments: EvidenceComment[];
+  branch: EvidenceBranch;
+  pr: EvidencePR | null;
+}
+
+export interface Evidence {
+  version: number;
+  issues: Record<string, EvidenceIssue>;
+}
+
+// EvidenceFile is the persisted shape: the system writes `version` and
+// `issues` only; `signals` is written by the manager for wake-up purposes.
+export interface EvidenceFile extends Evidence {
+  signals?: Record<string, string>;
+}
+
+interface GraphQlCommentNode {
+  databaseId?: number;
+  author?: { login?: string } | null;
+  createdAt?: string;
+}
+
+interface GraphQlIssueNode {
+  number?: number;
+  labels?: { nodes?: { name?: string }[] } | null;
+  comments?: { nodes?: GraphQlCommentNode[] } | null;
+}
+
+interface GraphQlPrNode {
+  number?: number;
+  state?: string;
+  merged?: boolean;
+  reviewDecision?: string | null;
+  headRefName?: string;
+  headRefOid?: string;
+  comments?: { nodes?: GraphQlCommentNode[] } | null;
+}
+
+interface GraphQlRefNode {
+  name?: string;
+  target?: { oid?: string } | null;
+}
+
+interface GraphQlRepository {
+  issues?: { nodes?: GraphQlIssueNode[] } | null;
+  pullRequests?: { nodes?: GraphQlPrNode[] } | null;
+  refs?: { nodes?: GraphQlRefNode[] } | null;
+}
+
+// buildEvidenceQuery returns the field-selected GraphQL query for one poll's
+// evidence: open issues with label names and comment ids/authors/timestamps,
+// open and merged pull requests with review decisions and PR comments, and
+// issue-branch refs with their shas. No bodies are requested anywhere. Kept
+// pure so it can be unit-tested without GitHub.
+export function buildEvidenceQuery(): string {
+  return `query EvidenceQuery($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, states: OPEN) {
+      nodes {
+        number
+        labels(first: 20) {
+          nodes {
+            name
+          }
+        }
+        comments(last: 50) {
+          nodes {
+            databaseId
+            author {
+              login
+            }
+            createdAt
+          }
+        }
+      }
+    }
+    pullRequests(first: 100, states: [OPEN, MERGED]) {
+      nodes {
+        number
+        state
+        merged
+        reviewDecision
+        headRefName
+        headRefOid
+        comments(last: 50) {
+          nodes {
+            databaseId
+            author {
+              login
+            }
+            createdAt
+          }
+        }
+      }
+    }
+    refs(refPrefix: "refs/heads/issue-", first: 100) {
+      nodes {
+        name
+        target {
+          ... on Commit {
+            oid
+          }
+        }
+      }
+    }
+  }
+}`;
+}
+
+function parseComment(
+  node: GraphQlCommentNode | undefined
+): EvidenceComment | null {
+  if (!node || typeof node.databaseId !== "number") {
+    return null;
+  }
+  return {
+    id: node.databaseId,
+    author: node.author?.login ?? "",
+    createdAt: node.createdAt ?? "",
+  };
+}
+
+function parseComments(
+  nodes: GraphQlCommentNode[] | undefined
+): EvidenceComment[] {
+  return (nodes ?? [])
+    .map(parseComment)
+    .filter((comment): comment is EvidenceComment => comment !== null);
+}
+
+// parseEvidenceResponse turns a GraphQL evidence response into the Evidence
+// structure, keeping only in-scope issues (the `agent` label or a legacy
+// `agent:*` label) and matching each issue to its pull request by head branch
+// name (`issue-<number>`). Kept pure so it can be unit-tested.
+export function parseEvidenceResponse(response: unknown): Evidence {
+  const repository = (response as { data?: { repository?: GraphQlRepository } })
+    ?.data?.repository;
+  if (!repository) {
+    throw new Error("Evidence query returned no repository data");
+  }
+
+  const prsByBranch = new Map<string, EvidencePR>();
+  for (const node of repository.pullRequests?.nodes ?? []) {
+    if (!node.headRefName || typeof node.number !== "number") {
+      continue;
+    }
+    prsByBranch.set(node.headRefName, {
+      number: node.number,
+      state: node.state ?? "",
+      merged: node.merged === true,
+      reviewDecision: node.reviewDecision ?? null,
+      headRefName: node.headRefName,
+      headSha: node.headRefOid ?? "",
+      comments: parseComments(node.comments?.nodes),
+    });
+  }
+
+  const refsByBranch = new Map<string, string>();
+  for (const node of repository.refs?.nodes ?? []) {
+    if (node.name && node.target?.oid) {
+      refsByBranch.set(node.name, node.target.oid);
+    }
+  }
+
+  const issues: Record<string, EvidenceIssue> = {};
+  for (const node of repository.issues?.nodes ?? []) {
+    if (typeof node.number !== "number") {
+      continue;
+    }
+    const labels = (node.labels?.nodes ?? [])
+      .map((label) => label.name)
+      .filter((name): name is string => typeof name === "string");
+    if (!isInScopeIssue(labels)) {
+      continue;
+    }
+    const pr = prsByBranch.get(`issue-${node.number}`) ?? null;
+    issues[String(node.number)] = {
+      labels,
+      comments: parseComments(node.comments?.nodes),
+      prComments: pr ? pr.comments : [],
+      branch: {
+        localSha: null,
+        remoteSha: refsByBranch.get(`refs/heads/issue-${node.number}`) ?? null,
+        lastStatus: null,
+      },
+      pr,
+    };
+  }
+
+  return { version: EVIDENCE_VERSION, issues };
+}

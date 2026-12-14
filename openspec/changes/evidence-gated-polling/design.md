@@ -53,7 +53,7 @@ Approver identity: `reviewDecision` is computed by GitHub and does not carry the
 }
 ```
 
-One GraphQL query per poll: `repository.issues(first: 100, states: OPEN)` with `number`, `labels.nodes.name`, `comments.nodes { databaseId author { login } createdAt }`; each issue's `pullRequests` via `headRefName == "issue-<n>"` matching `repository.pullRequests(states: [OPEN, MERGED])` with `number`, `state`, `merged`, `reviewDecision`, `headRefName`, `headRefOid`, and PR `comments.nodes { databaseId author { login } createdAt }`; `repository.refs(filterName: "issue-")` for remote shas. `databaseId` matches REST comment ids recorded in memory. Local shas and `agent-status:` tags extend `readBranchState` (local git, free). No bodies anywhere in evidence.
+One GraphQL query per poll: `repository.issues(first: 100, states: OPEN)` with `number`, `labels.nodes.name`, `comments.nodes { databaseId author { login } createdAt }`; each issue's `pullRequests` via `headRefName == "issue-<n>"` matching `repository.pullRequests(states: [OPEN, MERGED])` with `number`, `state`, `merged`, `reviewDecision`, `headRefName`, `headRefOid`, and PR `comments.nodes { databaseId author { login } createdAt }`; `repository.refs(refPrefix: "refs/heads/issue-")` for remote shas. `databaseId` matches REST comment ids recorded in memory. Local shas and `agent-status:` tags extend `readBranchState` (local git, free). No bodies anywhere in evidence.
 
 ### 5. Gate triggers (structured diff, not whole-file equality)
 `evaluateGate(previous, fresh)` fires the manager when:
