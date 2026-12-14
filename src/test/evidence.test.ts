@@ -1,11 +1,17 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildEvidenceQuery,
   parseEvidenceResponse,
   mergeBranchEvidence,
+  readEvidenceFile,
+  writeEvidenceFile,
   EVIDENCE_VERSION,
   type Evidence,
+  type EvidenceFile,
 } from "../evidence.js";
 
 describe("buildEvidenceQuery", () => {
@@ -324,5 +330,100 @@ describe("mergeBranchEvidence", () => {
       remoteSha: null,
       lastStatus: null,
     });
+  });
+});
+
+describe("evidence file persistence", () => {
+  function tempPath(): { path: string; cleanup: () => void } {
+    const dir = mkdtempSync(join(tmpdir(), "openspec-agent-evidence-"));
+    return {
+      path: join(dir, "evidence.json"),
+      cleanup: () => rmSync(dir, { recursive: true, force: true }),
+    };
+  }
+
+  it("round-trips evidence through write and read", () => {
+    const { path, cleanup } = tempPath();
+    try {
+      const evidence = evidenceWithIssue();
+      writeEvidenceFile(path, evidence);
+      const read = readEvidenceFile(path);
+      assert.deepStrictEqual(read, {
+        version: EVIDENCE_VERSION,
+        issues: evidence.issues,
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("returns null when the file is missing", () => {
+    const { path, cleanup } = tempPath();
+    try {
+      assert.strictEqual(readEvidenceFile(path), null);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("returns null when the file is corrupt", () => {
+    const { path, cleanup } = tempPath();
+    try {
+      writeFileSync(path, "{ not json", "utf8");
+      assert.strictEqual(readEvidenceFile(path), null);
+      writeFileSync(path, "[1,2,3]", "utf8");
+      assert.strictEqual(readEvidenceFile(path), null);
+      writeFileSync(path, "null", "utf8");
+      assert.strictEqual(readEvidenceFile(path), null);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("drops manager signals when the system rewrites the file", () => {
+    const { path, cleanup } = tempPath();
+    try {
+      const withSignals: EvidenceFile = {
+        ...evidenceWithIssue(),
+        signals: { "42": "worker failed; retry owed" },
+      };
+      writeFileSync(path, JSON.stringify(withSignals), "utf8");
+      const fresh = evidenceWithIssue();
+      writeEvidenceFile(path, fresh);
+      const read = readEvidenceFile(path);
+      assert.ok(read);
+      assert.strictEqual(read.signals, undefined);
+      assert.deepStrictEqual(read.issues, fresh.issues);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("reads manager signals back when present", () => {
+    const { path, cleanup } = tempPath();
+    try {
+      const withSignals: EvidenceFile = {
+        ...evidenceWithIssue(),
+        signals: { "42": "apply intent awaiting proposal" },
+      };
+      writeFileSync(path, JSON.stringify(withSignals), "utf8");
+      const read = readEvidenceFile(path);
+      assert.deepStrictEqual(read?.signals, {
+        "42": "apply intent awaiting proposal",
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("creates missing parent directories on write", () => {
+    const dir = mkdtempSync(join(tmpdir(), "openspec-agent-evidence-"));
+    try {
+      const path = join(dir, "nested", "sessions", "evidence.json");
+      writeEvidenceFile(path, evidenceWithIssue());
+      assert.ok(readEvidenceFile(path));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

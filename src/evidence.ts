@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { AgentStatus } from "./agent.js";
 import { isInScopeIssue } from "./manager.js";
 
@@ -221,6 +223,52 @@ export function parseEvidenceResponse(response: unknown): Evidence {
   }
 
   return { version: EVIDENCE_VERSION, issues };
+}
+
+export function evidenceFilePath(sessionsDir: string): string {
+  return join(sessionsDir, EVIDENCE_FILE_NAME);
+}
+
+// readEvidenceFile loads the persisted evidence file. A missing or corrupt
+// file returns null so the caller treats it as bootstrap state. Kept as a
+// plain function so it can be unit-tested.
+export function readEvidenceFile(path: string): EvidenceFile | null {
+  if (!existsSync(path)) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, { encoding: "utf8" }));
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return null;
+    }
+    return parsed as EvidenceFile;
+  } catch {
+    return null;
+  }
+}
+
+// writeEvidenceFile stores observed evidence in the system-owned schema:
+// `version` and `issues` only. Manager-written signals are dropped, which is
+// what makes a signal fire exactly one follow-up cycle. Kept as a plain
+// function so it can be unit-tested.
+export function writeEvidenceFile(path: string, evidence: Evidence): void {
+  const dir = dirname(path);
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+  writeFileSync(
+    path,
+    JSON.stringify(
+      { version: evidence.version, issues: evidence.issues },
+      null,
+      2
+    ) + "\n",
+    { encoding: "utf8" }
+  );
 }
 
 // LocalBranchEvidence is the local-git half of branch evidence: shas and the
