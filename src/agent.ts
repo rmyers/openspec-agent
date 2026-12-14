@@ -287,6 +287,7 @@ export class Agent {
       memory,
       branchStates,
       signals: previous?.signals,
+      evidence: fresh,
     });
     writeEvidenceFile(evidencePath, fresh);
     await this.runManagerCycle(snapshot);
@@ -469,7 +470,7 @@ export class Agent {
         labels: item.labels.map((label) => label.name),
         comments: [],
       };
-      if (issue.labels.some((label) => label.startsWith("agent:"))) {
+      if (isInScopeIssue(issue.labels)) {
         issue.comments = this.fetchComments(issue.number);
       }
       issues.push(issue);

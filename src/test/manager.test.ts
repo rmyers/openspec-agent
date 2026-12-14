@@ -8,6 +8,7 @@ import {
   buildManagerSystemPrompt,
   classifyCommentRole,
   delegationGuardReason,
+  isInScopeIssue,
   MANAGER_CYCLE_INSTRUCTION,
   MAX_SNAPSHOT_COMMENTS,
   type ManagerToolDeps,
@@ -397,6 +398,104 @@ describe("buildSnapshot", () => {
 
     assert.strictEqual(snapshot.issues[0].comments[0].id, 1001);
   });
+
+  it("includes issues carrying the plain agent label", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue({ labels: ["agent"] })],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+    assert.strictEqual(snapshot.issues.length, 1);
+    assert.strictEqual(snapshot.issues[0].number, 42);
+  });
+
+  it("carries PR fields from the fresh evidence", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+      evidence: {
+        version: 2,
+        issues: {
+          "42": {
+            labels: ["agent:propose"],
+            comments: [],
+            prComments: [
+              { id: 2001, author: "alice", createdAt: "2026-12-03T08:00:00Z" },
+            ],
+            branch: { localSha: null, remoteSha: null, lastStatus: null },
+            pr: {
+              number: 7,
+              state: "OPEN",
+              merged: false,
+              reviewDecision: "APPROVED",
+              headRefName: "issue-42",
+              headSha: "abc123",
+              comments: [],
+            },
+          },
+        },
+      },
+    });
+
+    assert.deepStrictEqual(snapshot.issues[0].pr, {
+      number: 7,
+      state: "OPEN",
+      merged: false,
+      reviewDecision: "APPROVED",
+    });
+    assert.deepStrictEqual(snapshot.issues[0].prComments, [
+      { id: 2001, author: "alice", createdAt: "2026-12-03T08:00:00Z" },
+    ]);
+  });
+
+  it("defaults PR fields when evidence has no pull request", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+    assert.strictEqual(snapshot.issues[0].pr, null);
+    assert.deepStrictEqual(snapshot.issues[0].prComments, []);
+  });
+
+  it("passes manager signals through to the snapshot", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+      signals: { "42": "worker failed; retry owed" },
+    });
+    assert.deepStrictEqual(snapshot.signals, {
+      "42": "worker failed; retry owed",
+    });
+  });
+});
+
+describe("isInScopeIssue", () => {
+  it("includes the plain agent label", () => {
+    assert.strictEqual(isInScopeIssue(["agent"]), true);
+  });
+
+  it("includes legacy agent:* labels", () => {
+    assert.strictEqual(isInScopeIssue(["agent:propose"]), true);
+    assert.strictEqual(isInScopeIssue(["agent:apply"]), true);
+    assert.strictEqual(isInScopeIssue(["agent:archive"]), true);
+  });
+
+  it("includes in-scope issues mixed with other labels", () => {
+    assert.strictEqual(isInScopeIssue(["bug", "agent"]), true);
+  });
+
+  it("excludes issues without an agent label", () => {
+    assert.strictEqual(isInScopeIssue(["bug"]), false);
+    assert.strictEqual(isInScopeIssue([]), false);
+    assert.strictEqual(isInScopeIssue(["agentx"]), false);
+  });
 });
 
 function makeSnapshotIssue(
@@ -410,6 +509,8 @@ function makeSnapshotIssue(
     comments: [],
     commentCount: 0,
     branchState: { exists: false, lastStatus: null },
+    pr: null,
+    prComments: [],
     ...overrides,
   };
 }

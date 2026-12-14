@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import type { ExtensionFactory, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { AgentConfig } from "./config.js";
 import type { AgentStatus, Comment, Issue } from "./agent.js";
+import type { Evidence } from "./evidence.js";
 
 export function resolveManagerModelName(
   config: Pick<AgentConfig, "modelName" | "smallModelName">
@@ -132,6 +133,17 @@ export interface SnapshotComment {
   body: string;
 }
 
+// SnapshotPR carries the pull request state the manager needs to derive the
+// workflow phase and classify PR interaction: number, state, merged flag, and
+// review decision. PR comment bodies are not part of the snapshot; the manager
+// reads them through gh api when it needs to classify intent.
+export interface SnapshotPR {
+  number: number;
+  state: string;
+  merged: boolean;
+  reviewDecision: string | null;
+}
+
 export interface SnapshotIssue {
   number: number;
   title: string;
@@ -140,6 +152,9 @@ export interface SnapshotIssue {
   comments: SnapshotComment[];
   commentCount: number;
   branchState: BranchState;
+  pr: SnapshotPR | null;
+  // PR comment ids/authors/timestamps from the fresh evidence (no bodies).
+  prComments: Array<{ id: number; author: string; createdAt: string }>;
 }
 
 export interface BranchState {
@@ -165,6 +180,8 @@ export interface SnapshotInput {
   memory: string | null;
   branchStates?: Record<number, BranchState>;
   signals?: Record<string, string>;
+  // Fresh evidence for this poll: supplies the per-issue PR fields.
+  evidence?: Evidence;
 }
 
 // classifyCommentRole assigns a comment author to maintainer, agent (the
@@ -193,13 +210,11 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
   const { issues, maintainers, agentLogin } = input;
   const snapshotIssues: SnapshotIssue[] = [];
   for (const issue of issues) {
-    const hasAgentLabel = issue.labels.some((label) =>
-      label.startsWith("agent:")
-    );
-    if (!hasAgentLabel) {
+    if (!isInScopeIssue(issue.labels)) {
       continue;
     }
     const comments = issue.comments.slice(-MAX_SNAPSHOT_COMMENTS);
+    const evidenceIssue = input.evidence?.issues[String(issue.number)];
     snapshotIssues.push({
       number: issue.number,
       title: issue.title,
@@ -215,6 +230,15 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
       commentCount: issue.comments.length,
       branchState:
         input.branchStates?.[issue.number] ?? { exists: false, lastStatus: null },
+      pr: evidenceIssue?.pr
+        ? {
+            number: evidenceIssue.pr.number,
+            state: evidenceIssue.pr.state,
+            merged: evidenceIssue.pr.merged,
+            reviewDecision: evidenceIssue.pr.reviewDecision,
+          }
+        : null,
+      prComments: evidenceIssue?.prComments ?? [],
     });
   }
   return {

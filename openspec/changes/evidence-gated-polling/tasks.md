@@ -14,7 +14,7 @@
 
 ## 3. Single label and snapshot
 
-- [ ] 3.1 Switch the in-scope check to the `agent` label with legacy `agent:*` compatibility (phase never derived from labels), add PR fields (number, state, merged, reviewDecision) to snapshot issues from evidence, and update the memory template with `last-processed-issue-comment`, `last-processed-pr-comment`, and `last-review-decision` fields; verify with unit tests for the label check, snapshot PR fields, and template seeding
+- [x] 3.1 Switch the in-scope check to the `agent` label with legacy `agent:*` compatibility (phase never derived from labels), add PR fields (number, state, merged, reviewDecision) to snapshot issues from evidence, and update the memory template with `last-processed-issue-comment`, `last-processed-pr-comment`, and `last-review-decision` fields; verify with unit tests for the label check, snapshot PR fields, and template seeding
 
 ## 4. Manager intent playbook
 
