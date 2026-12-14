@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentStatus } from "./agent.js";
-import { isInScopeIssue } from "./manager.js";
+import { classifyCommentRole, isInScopeIssue } from "./manager.js";
 
 export const EVIDENCE_FILE_NAME = "evidence.json";
 export const EVIDENCE_VERSION = 2;
@@ -223,6 +223,130 @@ export function parseEvidenceResponse(response: unknown): Evidence {
   }
 
   return { version: EVIDENCE_VERSION, issues };
+}
+
+// GateIdentity carries the author roles the gate needs to tell maintainer
+// input apart from agent-produced output.
+export interface GateIdentity {
+  maintainers: string[];
+  agentLogin: string;
+}
+
+export interface GateDecision {
+  fire: boolean;
+  reasons: string[];
+}
+
+// evaluateGate is the deterministic poll gate: it fires the manager cycle
+// only when the evidence diff shows new input — a missing or incompatible
+// previous file, an in-scope issue added or removed, a new maintainer-role
+// comment on the issue or its PR, a review decision change, a tracked PR's
+// state or merged change, or manager wake-up signals in the previous file.
+// Agent-produced changes (the agent's own comment ids, branch and PR head
+// shas, agent-status advancement) never fire the gate. The gate never
+// interprets signal content, only presence. Kept pure so it can be
+// unit-tested without GitHub or the SDK.
+export function evaluateGate(
+  previous: EvidenceFile | null,
+  fresh: Evidence,
+  identity: GateIdentity
+): GateDecision {
+  const reasons: string[] = [];
+
+  if (previous === null) {
+    return {
+      fire: true,
+      reasons: ["no previous evidence (bootstrap or corrupt file)"],
+    };
+  }
+  if (previous.version !== EVIDENCE_VERSION) {
+    reasons.push(
+      `previous evidence version ${String(previous.version)} incompatible with ${EVIDENCE_VERSION}`
+    );
+  }
+
+  const prevIssues = previous.issues ?? {};
+  const freshKeys = Object.keys(fresh.issues);
+  const prevKeys = Object.keys(prevIssues);
+
+  for (const key of freshKeys) {
+    if (!prevKeys.includes(key)) {
+      reasons.push(`issue #${key} entered scope`);
+    }
+  }
+  for (const key of prevKeys) {
+    if (!freshKeys.includes(key)) {
+      reasons.push(`issue #${key} left scope`);
+    }
+  }
+
+  for (const key of freshKeys) {
+    const prev = prevIssues[key];
+    const cur = fresh.issues[key];
+    if (!prev) {
+      continue;
+    }
+
+    const prevCommentIds = new Set((prev.comments ?? []).map((c) => c.id));
+    for (const comment of cur.comments ?? []) {
+      if (prevCommentIds.has(comment.id)) {
+        continue;
+      }
+      if (
+        classifyCommentRole(
+          comment.author,
+          identity.maintainers,
+          identity.agentLogin
+        ) === "maintainer"
+      ) {
+        reasons.push(`new maintainer comment ${comment.id} on issue #${key}`);
+      }
+    }
+
+    const prevPrCommentIds = new Set((prev.prComments ?? []).map((c) => c.id));
+    for (const comment of cur.prComments ?? []) {
+      if (prevPrCommentIds.has(comment.id)) {
+        continue;
+      }
+      if (
+        classifyCommentRole(
+          comment.author,
+          identity.maintainers,
+          identity.agentLogin
+        ) === "maintainer"
+      ) {
+        reasons.push(
+          `new maintainer comment ${comment.id} on the PR for issue #${key}`
+        );
+      }
+    }
+
+    if (prev.pr && cur.pr) {
+      const prevDecision = prev.pr.reviewDecision ?? null;
+      const curDecision = cur.pr.reviewDecision ?? null;
+      if (prevDecision !== curDecision) {
+        reasons.push(
+          `review decision for issue #${key} changed from ${prevDecision ?? "none"} to ${curDecision ?? "none"}`
+        );
+      }
+      if (prev.pr.state !== cur.pr.state || prev.pr.merged !== cur.pr.merged) {
+        reasons.push(`PR state for issue #${key} changed`);
+      }
+    } else if (prev.pr && !cur.pr) {
+      reasons.push(`PR for issue #${key} left tracking (closed?)`);
+    }
+  }
+
+  const signalKeys = Object.keys(previous.signals ?? {});
+  if (signalKeys.length > 0) {
+    reasons.push(
+      `manager signal(s) present for issue(s) ${signalKeys
+        .map((key) => `#${key}`)
+        .join(", ")}`
+    );
+  }
+
+  return { fire: reasons.length > 0, reasons };
 }
 
 export function evidenceFilePath(sessionsDir: string): string {

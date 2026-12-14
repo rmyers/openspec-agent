@@ -7,11 +7,15 @@ import {
   buildEvidenceQuery,
   parseEvidenceResponse,
   mergeBranchEvidence,
+  evaluateGate,
   readEvidenceFile,
   writeEvidenceFile,
   EVIDENCE_VERSION,
   type Evidence,
+  type EvidenceBranch,
+  type EvidenceComment,
   type EvidenceFile,
+  type EvidencePR,
 } from "../evidence.js";
 
 describe("buildEvidenceQuery", () => {
@@ -425,5 +429,242 @@ describe("evidence file persistence", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+const GATE_IDENTITY = { maintainers: ["alice"], agentLogin: "openspec-bot" };
+
+function gateEvidence(overrides: {
+  labels?: string[];
+  comments?: EvidenceComment[];
+  prComments?: EvidenceComment[];
+  branch?: Partial<EvidenceBranch>;
+  pr?: EvidencePR | null;
+} = {}): Evidence {
+  return {
+    version: EVIDENCE_VERSION,
+    issues: {
+      "42": {
+        labels: overrides.labels ?? ["agent"],
+        comments: overrides.comments ?? [],
+        prComments: overrides.prComments ?? [],
+        branch: {
+          localSha: null,
+          remoteSha: null,
+          lastStatus: null,
+          ...overrides.branch,
+        },
+        pr: overrides.pr !== undefined ? overrides.pr : null,
+      },
+    },
+  };
+}
+
+function gatePR(overrides: Partial<EvidencePR> = {}): EvidencePR {
+  return {
+    number: 7,
+    state: "OPEN",
+    merged: false,
+    reviewDecision: null,
+    headRefName: "issue-42",
+    headSha: "abc123",
+    comments: [],
+    ...overrides,
+  };
+}
+
+function issueComment(id: number, author: string): EvidenceComment {
+  return { id, author, createdAt: "2026-12-01T10:00:00Z" };
+}
+
+describe("evaluateGate", () => {
+  it("fires when the previous evidence is missing (bootstrap)", () => {
+    const decision = evaluateGate(null, gateEvidence(), GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /bootstrap/);
+  });
+
+  it("fires when the previous evidence version is incompatible", () => {
+    const previous: EvidenceFile = { ...gateEvidence(), version: 1 };
+    const decision = evaluateGate(previous, gateEvidence(), GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /version/);
+  });
+
+  it("does not fire when nothing changed", () => {
+    const evidence = gateEvidence();
+    const decision = evaluateGate(evidence, gateEvidence(), GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+    assert.deepStrictEqual(decision.reasons, []);
+  });
+
+  it("fires when an in-scope issue is added", () => {
+    const fresh = gateEvidence();
+    fresh.issues["43"] = { ...fresh.issues["42"] };
+    const decision = evaluateGate(gateEvidence(), fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /#43 entered scope/);
+  });
+
+  it("fires when an in-scope issue is removed", () => {
+    const decision = evaluateGate(
+      gateEvidence(),
+      { version: EVIDENCE_VERSION, issues: {} },
+      GATE_IDENTITY
+    );
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /#42 left scope/);
+  });
+
+  it("fires on a new maintainer issue comment", () => {
+    const previous = gateEvidence({ comments: [issueComment(1001, "openspec-bot")] });
+    const fresh = gateEvidence({
+      comments: [issueComment(1001, "openspec-bot"), issueComment(1002, "alice")],
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /maintainer comment 1002 on issue #42/);
+  });
+
+  it("does not fire on the agent's own new comments", () => {
+    const previous = gateEvidence({ comments: [] });
+    const fresh = gateEvidence({
+      comments: [issueComment(1001, "openspec-bot"), issueComment(1002, "openspec-bot")],
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("does not fire on non-maintainer comments", () => {
+    const previous = gateEvidence({ comments: [] });
+    const fresh = gateEvidence({ comments: [issueComment(1001, "charlie")] });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("treats the agent account as agent even when listed as maintainer", () => {
+    const previous = gateEvidence({ comments: [] });
+    const fresh = gateEvidence({ comments: [issueComment(1001, "openspec-bot")] });
+    const decision = evaluateGate(previous, fresh, {
+      maintainers: ["alice", "openspec-bot"],
+      agentLogin: "openspec-bot",
+    });
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("fires on a new maintainer PR comment", () => {
+    const previous = gateEvidence({ pr: gatePR() });
+    const fresh = gateEvidence({
+      pr: gatePR({ comments: [issueComment(2001, "alice")] }),
+      prComments: [issueComment(2001, "alice")],
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /maintainer comment 2001 on the PR/);
+  });
+
+  it("does not fire on a new agent PR comment", () => {
+    const previous = gateEvidence({ pr: gatePR() });
+    const fresh = gateEvidence({
+      pr: gatePR({ comments: [issueComment(2001, "openspec-bot")] }),
+      prComments: [issueComment(2001, "openspec-bot")],
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("fires when the review decision changes to APPROVED", () => {
+    const previous = gateEvidence({ pr: gatePR() });
+    const fresh = gateEvidence({ pr: gatePR({ reviewDecision: "APPROVED" }) });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /review decision.*none to APPROVED/);
+  });
+
+  it("fires when the review decision changes away from APPROVED", () => {
+    const previous = gateEvidence({ pr: gatePR({ reviewDecision: "APPROVED" }) });
+    const fresh = gateEvidence({ pr: gatePR({ reviewDecision: "CHANGES_REQUESTED" }) });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+  });
+
+  it("does not fire when the review decision is unchanged", () => {
+    const previous = gateEvidence({ pr: gatePR({ reviewDecision: "APPROVED" }) });
+    const fresh = gateEvidence({ pr: gatePR({ reviewDecision: "APPROVED" }) });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("fires when a tracked PR state changes", () => {
+    const previous = gateEvidence({ pr: gatePR() });
+    const fresh = gateEvidence({ pr: gatePR({ state: "MERGED", merged: true }) });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /PR state for issue #42 changed/);
+  });
+
+  it("fires when a tracked PR leaves tracking", () => {
+    const previous = gateEvidence({ pr: gatePR() });
+    const fresh = gateEvidence({ pr: null });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /left tracking/);
+  });
+
+  it("does not fire when a PR first appears (agent-created draft)", () => {
+    const previous = gateEvidence({ pr: null });
+    const fresh = gateEvidence({ pr: gatePR() });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("fires when manager signals are present", () => {
+    const previous: EvidenceFile = {
+      ...gateEvidence(),
+      signals: { "42": "worker failed; retry owed" },
+    };
+    const decision = evaluateGate(previous, gateEvidence(), GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(decision.reasons.join("; "), /signal/);
+  });
+
+  it("does not fire on an empty signals object", () => {
+    const previous: EvidenceFile = { ...gateEvidence(), signals: {} };
+    const decision = evaluateGate(previous, gateEvidence(), GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("does not fire on agent-produced branch and PR sha changes", () => {
+    const previous = gateEvidence({
+      branch: { localSha: "aaa", remoteSha: "aaa", lastStatus: "pr-created" },
+      pr: gatePR({ headSha: "aaa" }),
+    });
+    const fresh = gateEvidence({
+      branch: { localSha: "bbb", remoteSha: "bbb", lastStatus: "pr-ready" },
+      pr: gatePR({ headSha: "bbb" }),
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("does not fire on label changes within scope", () => {
+    const previous = gateEvidence({ labels: ["agent"] });
+    const fresh = gateEvidence({ labels: ["agent", "bug"] });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("collects multiple reasons in one decision", () => {
+    const previous = gateEvidence({
+      comments: [],
+      pr: gatePR(),
+    });
+    const fresh = gateEvidence({
+      comments: [issueComment(1002, "alice")],
+      pr: gatePR({ reviewDecision: "APPROVED" }),
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.ok(decision.reasons.length >= 2);
   });
 });
