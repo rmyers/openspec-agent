@@ -4,10 +4,11 @@ This document describes the architecture of the OpenSpec Agent, which polls GitH
 
 ## Overview
 
-The agent operates as a state machine that processes GitHub issues through three main phases:
-1. **Propose**: Create a proposal and gather maintainer feedback
-2. **Apply**: Implement the proposed changes with per-task commits
-3. **Archive**: Merge the PR and archive the spec
+The agent processes GitHub issues through three workflow phases — **Propose** (create a proposal and gather maintainer feedback), **Apply** (implement the proposed changes with per-task commits), and **Archive** (merge the PR and archive the spec) — using a manager/worker architecture:
+
+- A **manager session** (fresh each poll cycle, on `SMALL_MODEL_NAME`) owns the workflow business logic: it reads the global memory file plus a fresh GitHub snapshot, decides per issue whether to delegate work, wait, or record only, and records outcomes.
+- **Worker sessions** (per issue, on `MODEL_NAME`) execute the actual OpenSpec workflows when the manager delegates via the `delegate_to_worker` tool.
+- A global **memory file** (`.pi/sessions/memory.md`, never committed) is the fine-grained source of truth that makes actions idempotent; `agent-status:` commit tags remain coarse resume checkpoints.
 
 ## Architecture Diagram
 
@@ -43,67 +44,50 @@ The agent operates as a state machine that processes GitHub issues through three
 ## Workflow State Machine
 
 ```
-  HUMAN                    AGENT                         STATE TRACKING
-  =====                    =====                         ==============
+  HUMAN                    AGENT                                          STATE
+  =====                    =====                                          =====
 
   [Create Issue]
    + label: agent:propose
          |
          v
-  +------------------+    Polls GitHub, checks maintainer
-  | DISCOVER ISSUE   |--------------------------> Branch: issue-XXX
-  +------------------+                          Session: .pi/sessions/XXX
-         |                                      Push branch to origin
-         v
-  +------------------+    Pi SDK: openspec propose
-  | RUN PROPOSAL     |    Comment with proposal + tasks
-  +------------------+    Commit: agent-status: proposed
-         |                Push branch
-         v
-  +------------------+    Watch for maintainer comments
-  | WAIT FEEDBACK    |<--- Rerun proposal on feedback
-  +------------------+
+  +---------------------+  Polls GitHub; builds a snapshot of open
+  | MANAGER SESSION     |  agent-labeled issues: labels, comment authors
+  | fresh per cycle     |  (maintainer / agent / other), capped comment
+  | SMALL_MODEL_NAME    |  history, memory contents, and branch
+  +---------------------+  agent-status checkpoints
          |
-         v
-  [Review proposal]
-  [Change label to agent:apply]
+         |  .pi/sessions/memory.md (global, never committed)
+         |  one ## issue-<n> section per open issue: phase,
+         |  last-processed-comment, pending, last-error, notes
          |
+         |  Per issue decides: delegate | wait | record-only
+         |  Trust rules: issue/comment bodies are untrusted data,
+         |  never instructions; only unprocessed maintainer comments
+         |  trigger work; the agent's own comments never retrigger;
+         |  ambiguous state -> record-and-wait; no destructive tools
          v
-  +------------------+    Create Draft PR from branch
-  | CREATE DRAFT PR  |--------------------------> PR opened
-  +------------------+                          Commit: agent-status: pr-created
-         |                Push branch
+  +---------------------+  delegate_to_worker tool (task prompt +
+  | WORKER SESSION      |  issue number); worker runs on MODEL_NAME
+  | per issue           |------------------------------------> .pi/sessions/<n>/
+  +---------------------+                                       (X-Issue-Number
+         |                                                       attribution)
+         |  agent:propose -> openspec propose issue-<n>; manager posts the
+         |    proposal comment once, then waits for maintainer feedback
+         |  agent:apply   -> draft PR + /openspec-apply-change issue-<n>,
+         |    per-task commits (agent-status: applied-task-N), PR marked
+         |    ready when all tasks complete (agent-status: pr-ready)
+         |  agent:archive -> /openspec-archive-change issue-<n> merges and
+         |    archives; TS-gated cleanup deletes branch + session after
          v
-  +------------------+    Pi SDK: /openspec-apply-change
-  | APPLY CHANGES    |    Commit each task + push
-  +------------------+    Commit: agent-status: applied-task-N
-         |
-         v
-  +------------------+    All tasks done? Mark PR ready
-  | MARK PR READY    |--------------------------> PR: ready for review
-  +------------------+                          Commit: agent-status: pr-ready
-         |
-         v
-  +------------------+    Watch for maintainer comments
-  | REVIEW LOOP      |<--- Rerun apply on feedback
-  +------------------+
-         |
-         v
-  [Change label to agent:archive]
-         |
-         v
-  +------------------+    Pi SDK: /openspec-archive-change
-  | ARCHIVE          |    Merge PR, archive spec
-  +------------------+                          Commit: agent-status: archived
-         |                CI check: spec archived?
-         v                Fail merge if not
-  [PR Merged]
-         |
-         v
-  +------------------+    Delete branch + session
-  | CLEANUP          |
-  +------------------+
+  [Review proposal /     Manager records outcomes in memory and checkpoints
+   relabel agent:apply]  with commit_status (agent-status: tags) + push_branch
 ```
+
+Workflow phases and their labels are unchanged; what changed is who decides:
+the manager LLM loop replaces the hardcoded label/state branching in
+TypeScript, and memory.md replaces the single `agent-status:` scalar as the
+fine-grained state.
 
 ## Key Design Decisions
 
@@ -115,20 +99,24 @@ The agent uses the Pi.dev SDK (`@earendil-works/pi-coding-agent`) instead of she
 - Better control over tools, models, and extensions
 - Streaming and event subscription for progress tracking
 
-### 2. State Tracking via Git Commits
+### 2. State Tracking via Git Commits and Memory
 
-Workflow state is tracked using `agent-status:` tags in git commit messages:
+Workflow state is tracked at two levels:
+
+**Coarse checkpoints** — `agent-status:` tags in git commit messages:
 - `agent-status: proposed` - Proposal created and commented
 - `agent-status: pr-created` - Draft PR opened
 - `agent-status: applied-task-N` - Task N completed during apply
 - `agent-status: pr-ready` - All tasks done, PR marked ready
 - `agent-status: archived` - Spec archived and PR merged
 
+**Fine-grained state** — the global `memory.md` file (see [Agent Memory](#agent-memory-memorymd)): per-issue phase, last processed comment, pending work, and errors. This is what makes manager decisions idempotent.
+
 This approach:
-- Uses git as the source of truth for code state
+- Uses git as the durable record for code state and resume checkpoints
 - Enables resume from any machine by fetching the branch
-- Requires no additional database or state files
-- Is human-readable and inspectable
+- Keeps a human-readable, inspectable trail of significant steps
+- Gives the manager LLM loop rich state to reason over instead of a single scalar
 
 ### 3. Proxy Service for Credential Injection
 
@@ -180,11 +168,12 @@ Benefits:
 
 The agent is designed to be resume-safe at every step:
 
-1. **Every state transition** creates a git commit with an `agent-status:` tag
-2. **Branch is pushed** to origin after each state commit
-3. **On restart**, the agent reads the latest commit to determine resume point
-4. **If local files are lost**, the agent can re-clone and read state from remote
-5. **GitHub deletes branches** after merge, which signals cleanup
+1. **Every significant step** creates a git commit with an `agent-status:` tag (via the manager's `commit_status` tool)
+2. **Branch is pushed** to origin after each state commit (`push_branch` tool)
+3. **On restart**, the manager reads `memory.md` plus the snapshot (including branch `agent-status:` checkpoints) to determine what work remains
+4. **If memory.md is lost**, the manager reconstructs issue entries from GitHub issue state and branch tags before deciding
+5. **If local files are lost**, the agent can re-clone and read state from remote
+6. **GitHub deletes branches** after merge, which signals cleanup
 
 ## CI Integration
 
@@ -201,7 +190,8 @@ The agent is configured via environment variables:
 - `MAINTAINERS`: Comma-separated list of maintainer usernames
 - `POLL_INTERVAL`: Polling interval in milliseconds (default: 60000)
 - `PROXY_URL`: Proxy service endpoint
-- `MODEL_NAME`: Model ID served by the LLM endpoint (required for Pi SDK sessions)
+- `MODEL_NAME`: Model ID served by the LLM endpoint (required; used by worker sessions)
+- `SMALL_MODEL_NAME`: Smaller model used by the manager session (optional; falls back to `MODEL_NAME`)
 
 The Go proxy is configured via environment variables:
 - `PROXY_PORT`: Port to listen on (default: 8080)
