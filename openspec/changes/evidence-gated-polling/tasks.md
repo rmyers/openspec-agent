@@ -24,7 +24,7 @@
 
 ## 5. Integration verification
 
-- [ ] 5.1 Verify the signal loop end to end: an integration test where a scripted manager writes a signal via a bash turn, the next `testPollOnce` fires with no GitHub changes, the snapshot carries the signal, and the evidence file is rewritten without it; a resolved manager (no new signal) makes the following poll skip; verify both scenarios pass
+- [x] 5.1 Verify the signal loop end to end: an integration test where a scripted manager writes a signal via a bash turn, the next `testPollOnce` fires with no GitHub changes, the snapshot carries the signal, and the evidence file is rewritten without it; a resolved manager (no new signal) makes the following poll skip; verify both scenarios pass
 - [ ] 5.2 Run `npm run lint && npm run typecheck && npm test` and `openspec validate evidence-gated-polling --strict`; verify all pass
 
 ## Workflow follow-up

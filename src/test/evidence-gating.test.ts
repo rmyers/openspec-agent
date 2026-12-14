@@ -209,6 +209,85 @@ describe("Evidence-gated polling", () => {
     }
   });
 
+  it("runs the wake-up signal loop end to end", async () => {
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [
+        commentFixture(
+          "openspec-bot",
+          "Proposal posted: add feature X.",
+          "2026-12-01T10:00:00Z",
+          1001
+        ),
+      ];
+      harness.createIssueBranch(42, "agent-status: proposed");
+      const evidencePath = evidenceFilePath(harness.sessionsDir);
+      harness.managerTurns = [
+        {
+          name: "bash",
+          args: {
+            command:
+              `node -e 'const fs=require("fs");const p="${evidencePath}";` +
+              "const j=JSON.parse(fs.readFileSync(p,\"utf8\"));" +
+              "j.signals=j.signals||{};j.signals[\"42\"]=\"signal-loop test\";" +
+              "fs.writeFileSync(p,JSON.stringify(j,null,2))'",
+          },
+        },
+        { text: "Issue 42: recorded a wake-up signal for the follow-up cycle." },
+        { text: "Issue 42: follow-up handled; no new signal written." },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+
+      // Poll 1: bootstrap fires; the scripted manager writes a signal.
+      await agent.testPollOnce();
+      const afterFirst = readEvidenceFile(evidencePath);
+      assert.ok(afterFirst);
+      assert.deepStrictEqual(
+        afterFirst.signals,
+        { "42": "signal-loop test" },
+        "the manager's signal must persist in the evidence file"
+      );
+
+      // Poll 2: the signal fires exactly one follow-up cycle with no GitHub
+      // changes; the snapshot carries the signal and the file is rewritten
+      // without it.
+      await agent.testPollOnce();
+      const managerRequests = await harness.managerRequests();
+      assert.strictEqual(
+        managerRequests.length,
+        3,
+        "poll 1 (two turns) plus exactly one follow-up cycle"
+      );
+      assert.match(
+        managerRequests[2].systemPrompt,
+        /signal-loop test/,
+        "the follow-up snapshot must carry the signal"
+      );
+      const afterSecond = readEvidenceFile(evidencePath);
+      assert.ok(afterSecond);
+      assert.strictEqual(
+        afterSecond.signals,
+        undefined,
+        "the evidence file must be rewritten without the consumed signal"
+      );
+
+      // Poll 3: the manager resolved the work without a new signal, so the
+      // next poll skips.
+      await agent.testPollOnce();
+      assert.strictEqual(
+        (await harness.managerRequests()).length,
+        3,
+        "a resolved signal must stop firing"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("does not fire on agent-produced changes (own comment, branch shas)", async () => {
     const harness = new TestHarness();
     await harness.start();
