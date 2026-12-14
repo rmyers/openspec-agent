@@ -105,6 +105,23 @@ The guard only fires when the state is provable — full comment history
 visible, propose phase — so first proposals, retries after worker failures,
 and feedback processing are never blocked.
 
+## Polling and the Evidence Gate
+
+Each poll collects minimal evidence through a single field-selected GraphQL query — issue numbers, label names, comment ids with author logins and timestamps on both issues and pull requests, PR number/state/merged/reviewDecision/head sha, and issue-branch refs with their shas — plus local branch shas and the latest `agent-status:` tag read from git. No comment or issue body text is ever part of the evidence; bodies are only fetched as full issue details when the gate fires.
+
+The collected evidence is diffed against `evidence.json` in the session directory (system-owned, rewritten each poll with observed evidence only). The manager LLM cycle runs only when the diff shows new input:
+
+- the previous evidence file is missing or corrupt (bootstrap/reconstruction)
+- an in-scope issue was added or removed (opt-in via the `agent` label, close, or unlabel)
+- a new maintainer-role comment appeared on the issue or its PR
+- a PR's `reviewDecision` changed
+- a tracked PR's `state` or `merged` changed
+- the previous file contains manager wake-up signals
+
+Agent-produced changes never fire the gate: the agent's own comment ids, branch and PR head shas, and `agent-status:` advancement are outputs, not input. An idle poll costs one small GraphQL call and zero LLM tokens; it logs one line and rewrites the evidence file.
+
+Manager wake-up signals live under the `signals` key of the evidence file — the manager writes them for agent-side continuation (a failed worker, pending work it still owes, an apply intent awaiting a proposal). The system rewrites the file with observed evidence *before* each manager cycle, so a signal fires exactly one follow-up cycle even when GitHub itself is unchanged, and the manager snapshot carries both the fresh evidence and any signals from the previous file.
+
 ## Key Design Decisions
 
 ### 1. Pi.dev SDK Integration

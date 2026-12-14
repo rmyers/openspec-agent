@@ -16,6 +16,7 @@ import {
   createDelegateTool,
   createManagerSystemPromptExtension,
   delegationGuardReason,
+  isInScopeIssue,
   MANAGER_CYCLE_INSTRUCTION,
   resolveManagerModelName,
   type BranchState,
@@ -24,7 +25,17 @@ import {
   type WorkerSession,
 } from "./manager.js";
 import { memoryFilePath, readMemoryFile, seedMemoryFile } from "./memory.js";
-import type { LocalBranchEvidence } from "./evidence.js";
+import {
+  buildEvidenceQuery,
+  evaluateGate,
+  evidenceFilePath,
+  mergeBranchEvidence,
+  parseEvidenceResponse,
+  readEvidenceFile,
+  writeEvidenceFile,
+  type Evidence,
+  type LocalBranchEvidence,
+} from "./evidence.js";
 
 export interface Issue {
   number: number;
@@ -236,20 +247,76 @@ export class Agent {
     this.running = false;
   }
 
+  // pollOnce runs one evidence-gated cycle: collect minimal evidence, diff it
+  // against the persisted file, and run the manager LLM cycle only when the
+  // gate fires. The observed evidence is written before the manager cycle so
+  // manager-written wake-up signals persist until the next poll's rewrite.
   private async pollOnce(): Promise<void> {
-    const issues = await this.fetchIssues();
-    const filteredIssues = this.filterByMaintainer(issues);
     const agentLogin = await this.resolveAgentLogin();
+    const fresh = this.collectEvidence();
+    const evidencePath = evidenceFilePath(this.config.sessionsDir);
+    const previous = readEvidenceFile(evidencePath);
+    const decision = evaluateGate(previous, fresh, {
+      maintainers: this.config.maintainers,
+      agentLogin,
+    });
+
+    if (!decision.fire) {
+      console.log(
+        `Poll skipped: evidence gate found no new input (${Object.keys(fresh.issues).length} in-scope issue(s))`
+      );
+      writeEvidenceFile(evidencePath, fresh);
+      return;
+    }
+
+    console.log(`Poll fired: ${decision.reasons.join("; ")}`);
+    const issues = await this.fetchIssues();
     const path = memoryFilePath(this.config.sessionsDir);
     seedMemoryFile(path);
     const memory = readMemoryFile(path);
     const branchStates: Record<number, BranchState> = {};
-    for (const issue of filteredIssues) {
-      if (issue.labels.some((label) => label.startsWith("agent:"))) {
+    for (const issue of issues) {
+      if (isInScopeIssue(issue.labels)) {
         branchStates[issue.number] = this.readBranchState(issue.number);
       }
     }
-    await this.runManagerCycle(filteredIssues, agentLogin, memory, branchStates);
+    const snapshot = buildSnapshot({
+      issues,
+      maintainers: this.config.maintainers,
+      agentLogin,
+      memory,
+      branchStates,
+      signals: previous?.signals,
+    });
+    writeEvidenceFile(evidencePath, fresh);
+    await this.runManagerCycle(snapshot);
+  }
+
+  // collectEvidence fetches the minimal GraphQL evidence for one poll and
+  // merges in the local git branch evidence (shas and agent-status tags).
+  private collectEvidence(): Evidence {
+    const response = JSON.parse(
+      this.ghApi("/graphql", {
+        method: "POST",
+        input: {
+          query: buildEvidenceQuery(),
+          variables: {
+            owner: this.config.githubOwner,
+            name: this.config.githubRepo,
+          },
+        },
+      })
+    ) as unknown;
+    const evidence = parseEvidenceResponse(response);
+    const branches: Record<number, LocalBranchEvidence> = {};
+    for (const key of Object.keys(evidence.issues)) {
+      const issueNumber = Number(key);
+      branches[issueNumber] = readBranchEvidence(
+        this.config.repoPath,
+        issueNumber
+      );
+    }
+    return mergeBranchEvidence(evidence, branches);
   }
 
   // readBranchState reports whether an issue branch exists and its latest
@@ -278,19 +345,7 @@ export class Agent {
   // runManagerCycle starts a fresh manager session for one poll cycle: it
   // receives the snapshot as its system prompt and decides per issue whether
   // to delegate work, wait, or record only.
-  private async runManagerCycle(
-    issues: Issue[],
-    agentLogin: string,
-    memory: string | null,
-    branchStates: Record<number, BranchState>
-  ): Promise<void> {
-    const snapshot = buildSnapshot({
-      issues,
-      maintainers: this.config.maintainers,
-      agentLogin,
-      memory,
-      branchStates,
-    });
+  private async runManagerCycle(snapshot: ManagerSnapshot): Promise<void> {
     const systemPrompt = buildManagerSystemPrompt({
       snapshot,
       githubOwner: this.config.githubOwner,
@@ -435,22 +490,6 @@ export class Agent {
       body: comment.body,
       createdAt: comment.created_at,
     }));
-  }
-
-  private filterByMaintainer(issues: Issue[]): Issue[] {
-    return issues.filter((issue) => {
-      // Check if any comment is from a maintainer
-      const hasMaintainerComment = issue.comments.some((comment) =>
-        this.isMaintainer(comment.author)
-      );
-
-      // Also check if the issue itself has agent labels (for initial labeling)
-      const hasAgentLabel = issue.labels.some((label) =>
-        label.startsWith("agent:")
-      );
-
-      return hasMaintainerComment || hasAgentLabel;
-    });
   }
 
   private isMaintainer(author: string): boolean {

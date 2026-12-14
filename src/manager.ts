@@ -152,6 +152,10 @@ export interface ManagerSnapshot {
   agentLogin: string;
   issues: SnapshotIssue[];
   memory: string;
+  // signals are manager wake-up requests carried over from the previous
+  // evidence file; the system drops them when it rewrites the file before
+  // this cycle, so each signal fires exactly one follow-up cycle.
+  signals?: Record<string, string>;
 }
 
 export interface SnapshotInput {
@@ -160,6 +164,7 @@ export interface SnapshotInput {
   agentLogin: string;
   memory: string | null;
   branchStates?: Record<number, BranchState>;
+  signals?: Record<string, string>;
 }
 
 // classifyCommentRole assigns a comment author to maintainer, agent (the
@@ -218,6 +223,7 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
     memory:
       input.memory ??
       "(memory file missing or corrupted — reconstruct issue entries from the snapshot and branch agent-status tags before deciding)",
+    signals: input.signals,
   };
 }
 
