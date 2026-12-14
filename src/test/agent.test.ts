@@ -2,7 +2,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert";
 import { config } from "dotenv";
 import { resolve } from "path";
-import { buildIssueAttributionHeaders } from "../agent.js";
+import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import {
+  buildIssueAttributionHeaders,
+  buildGhApiArgs,
+  createAttributionExtensionFactory,
+  parseAgentStatusTag,
+} from "../agent.js";
 
 // Load .env file for tests
 config({ path: resolve(process.cwd(), ".env") });
@@ -121,5 +127,110 @@ describe("buildIssueAttributionHeaders", () => {
 
   it("stringifies the issue number", () => {
     assert.strictEqual(buildIssueAttributionHeaders(7)["X-Issue-Number"], "7");
+  });
+});
+
+describe("buildGhApiArgs", () => {
+  it("builds a plain GET call against the proxy URL", () => {
+    assert.deepStrictEqual(
+      buildGhApiArgs("http://proxy:8080", "/repos/o/r/issues"),
+      ["api", "http://proxy:8080/repos/o/r/issues"]
+    );
+  });
+
+  it("strips trailing slashes from the proxy URL", () => {
+    assert.deepStrictEqual(
+      buildGhApiArgs("http://proxy:8080///", "/repos/o/r"),
+      ["api", "http://proxy:8080/repos/o/r"]
+    );
+  });
+
+  it("adds method and stdin input for POST calls", () => {
+    assert.deepStrictEqual(
+      buildGhApiArgs("http://proxy:8080", "/repos/o/r/issues/1/comments", {
+        method: "POST",
+        input: { body: "hi" },
+      }),
+      [
+        "api",
+        "-X",
+        "POST",
+        "--input",
+        "-",
+        "http://proxy:8080/repos/o/r/issues/1/comments",
+      ]
+    );
+  });
+
+  it("omits -X for GET even when a method is given", () => {
+    assert.deepStrictEqual(
+      buildGhApiArgs("http://proxy:8080", "/repos/o/r", { method: "GET" }),
+      ["api", "http://proxy:8080/repos/o/r"]
+    );
+  });
+
+  it("adds issue attribution headers when an issue number is given", () => {
+    assert.deepStrictEqual(
+      buildGhApiArgs("http://proxy:8080", "/repos/o/r", { issueNumber: 42 }),
+      ["api", "-H", "X-Issue-Number: 42", "http://proxy:8080/repos/o/r"]
+    );
+  });
+});
+
+describe("parseAgentStatusTag", () => {
+  it("parses a plain status tag from a commit message", () => {
+    assert.deepStrictEqual(parseAgentStatusTag("agent-status: proposed"), {
+      status: "proposed",
+      taskNumber: undefined,
+    });
+  });
+
+  it("parses a task number from an applied-task tag", () => {
+    assert.deepStrictEqual(
+      parseAgentStatusTag("agent-status: applied-task-3"),
+      { status: "applied-task", taskNumber: 3 }
+    );
+  });
+
+  it("returns null when the message has no tag", () => {
+    assert.strictEqual(parseAgentStatusTag("just a commit message"), null);
+  });
+});
+
+describe("createAttributionExtensionFactory", () => {
+  function captureHeaders(factory: ExtensionFactory): Record<string, string> {
+    const headers: Record<string, string> = {};
+    const handlers: Record<string, (event: { headers: Record<string, string> }) => void> = {};
+    const pi = {
+      on: (event: string, handler: (event: { headers: Record<string, string> }) => void) => {
+        handlers[event] = handler;
+      },
+    } as unknown as ExtensionAPI;
+    factory(pi);
+    const handler = handlers["before_provider_headers"];
+    if (handler) {
+      handler({ headers });
+    }
+    return headers;
+  }
+
+  it("tags worker session requests with the issue number", () => {
+    const headers = captureHeaders(createAttributionExtensionFactory(42));
+    assert.deepStrictEqual(headers, { "X-Issue-Number": "42" });
+  });
+
+  it("tags each worker session with its own issue number", () => {
+    assert.deepStrictEqual(
+      captureHeaders(createAttributionExtensionFactory(43)),
+      { "X-Issue-Number": "43" }
+    );
+  });
+
+  it("leaves manager session requests unattributed", () => {
+    // The manager session is created without an attribution extension, so no
+    // before_provider_headers handler ever assigns X-Issue-Number.
+    const headers = captureHeaders(() => {});
+    assert.deepStrictEqual(headers, {});
+    assert.strictEqual(headers["X-Issue-Number"], undefined);
   });
 });

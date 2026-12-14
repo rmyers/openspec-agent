@@ -1,0 +1,74 @@
+import { describe, it } from "node:test";
+import assert from "node:assert";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  MEMORY_TEMPLATE,
+  memoryFilePath,
+  readMemoryFile,
+  seedMemoryFile,
+} from "../memory.js";
+
+function tempSessionsDir(): string {
+  return mkdtempSync(join(tmpdir(), "openspec-agent-memory-"));
+}
+
+describe("memoryFilePath", () => {
+  it("points at memory.md inside the sessions directory", () => {
+    assert.strictEqual(
+      memoryFilePath("/data/.pi/sessions"),
+      "/data/.pi/sessions/memory.md"
+    );
+  });
+});
+
+describe("seedMemoryFile", () => {
+  it("creates the memory file with the template when missing", () => {
+    const dir = tempSessionsDir();
+    const path = memoryFilePath(dir);
+
+    const created = seedMemoryFile(path);
+
+    assert.strictEqual(created, true);
+    assert.ok(existsSync(path));
+    assert.strictEqual(readFileSync(path, "utf8"), MEMORY_TEMPLATE);
+  });
+
+  it("preserves existing content and reports no creation", () => {
+    const dir = tempSessionsDir();
+    const path = memoryFilePath(dir);
+    const existing = "# Agent Memory\n\n## issue-42\n- phase: propose\n";
+    writeFileSync(path, existing, "utf8");
+
+    const created = seedMemoryFile(path);
+
+    assert.strictEqual(created, false);
+    assert.strictEqual(readFileSync(path, "utf8"), existing);
+  });
+
+  it("creates missing parent directories", () => {
+    const dir = join(tempSessionsDir(), "nested", "sessions");
+    const path = memoryFilePath(dir);
+
+    const created = seedMemoryFile(path);
+
+    assert.strictEqual(created, true);
+    assert.ok(existsSync(path));
+  });
+});
+
+describe("readMemoryFile", () => {
+  it("returns null when the memory file does not exist", () => {
+    const dir = tempSessionsDir();
+    assert.strictEqual(readMemoryFile(memoryFilePath(dir)), null);
+  });
+
+  it("returns the file contents when it exists", () => {
+    const dir = tempSessionsDir();
+    const path = memoryFilePath(dir);
+    writeFileSync(path, "content", "utf8");
+
+    assert.strictEqual(readMemoryFile(path), "content");
+  });
+});

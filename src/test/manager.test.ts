@@ -1,0 +1,672 @@
+import { describe, it } from "node:test";
+import assert from "node:assert";
+import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import {
+  resolveManagerModelName,
+  createDelegateTool,
+  buildSnapshot,
+  buildManagerSystemPrompt,
+  classifyCommentRole,
+  delegationGuardReason,
+  MANAGER_CYCLE_INSTRUCTION,
+  MAX_SNAPSHOT_COMMENTS,
+  type ManagerToolDeps,
+  type SnapshotIssue,
+  type WorkerSession,
+} from "../manager.js";
+import { buildProviderModelIds, type Issue } from "../agent.js";
+
+interface StubSession extends WorkerSession {
+  calls: string[];
+}
+
+function stubSession(options: {
+  finalText?: string;
+  promptError?: Error;
+}): StubSession {
+  const session: StubSession = {
+    calls: [],
+    prompt: async (text: string) => {
+      session.calls.push(`prompt:${text}`);
+      if (options.promptError) {
+        throw options.promptError;
+      }
+    },
+    getLastAssistantText: () => options.finalText,
+    dispose: () => {
+      session.calls.push("dispose");
+    },
+  };
+  return session;
+}
+
+function stubDeps(
+  session: StubSession | null,
+  createError?: Error
+): ManagerToolDeps {
+  return {
+    createWorkerSession: async (issueNumber: number) => {
+      if (createError) {
+        throw createError;
+      }
+      if (!session) {
+        throw new Error("no stub session");
+      }
+      session.calls.push(`create:${issueNumber}`);
+      return session;
+    },
+  };
+}
+
+async function runDelegate(
+  deps: ManagerToolDeps,
+  params: { issue_number: number; task: string; phase?: "propose" | "apply" | "archive" }
+): Promise<{ text: string; isError?: boolean }> {
+  const tool = createDelegateTool(deps);
+  const result = await tool.execute(
+    "call-1",
+    params,
+    undefined,
+    undefined,
+    {} as ExtensionToolContext
+  );
+  const text = result.content
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join("");
+  return { text, isError: result.isError };
+}
+
+describe("delegate_to_worker tool", () => {
+  it("runs the worker session and returns its final message", async () => {
+    const session = stubSession({ finalText: "proposal created" });
+    const result = await runDelegate(stubDeps(session), {
+      issue_number: 42,
+      task: "run the proposal",
+    });
+
+    assert.strictEqual(result.text, "proposal created");
+    assert.strictEqual(result.isError, undefined);
+    assert.deepStrictEqual(session.calls, [
+      "create:42",
+      "prompt:run the proposal",
+      "dispose",
+    ]);
+  });
+
+  it("reports a placeholder when the worker produced no final message", async () => {
+    const session = stubSession({});
+    const result = await runDelegate(stubDeps(session), {
+      issue_number: 7,
+      task: "do work",
+    });
+
+    assert.strictEqual(result.text, "(worker produced no final message)");
+  });
+
+  it("returns an error result when worker session creation fails", async () => {
+    const result = await runDelegate(
+      stubDeps(null, new Error("boom")),
+      { issue_number: 42, task: "do work" }
+    );
+
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /Worker failed: boom/);
+  });
+
+  it("returns an error result and disposes when the worker prompt fails", async () => {
+    const session = stubSession({ promptError: new Error("prompt blew up") });
+    const result = await runDelegate(stubDeps(session), {
+      issue_number: 42,
+      task: "do work",
+    });
+
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /Worker failed: prompt blew up/);
+    assert.ok(session.calls.includes("dispose"));
+  });
+
+  it("triggers archive cleanup after a successful archive delegation", async () => {
+    const session = stubSession({ finalText: "archived" });
+    const archived: number[] = [];
+    const deps: ManagerToolDeps = {
+      ...stubDeps(session),
+      onArchiveComplete: (issueNumber: number) => {
+        archived.push(issueNumber);
+      },
+    };
+
+    const result = await runDelegate(deps, {
+      issue_number: 42,
+      task: "archive it",
+      phase: "archive",
+    });
+
+    assert.strictEqual(result.text, "archived");
+    assert.deepStrictEqual(archived, [42]);
+  });
+
+  it("does not trigger archive cleanup for other phases", async () => {
+    const session = stubSession({ finalText: "done" });
+    const archived: number[] = [];
+    const deps: ManagerToolDeps = {
+      ...stubDeps(session),
+      onArchiveComplete: (issueNumber: number) => {
+        archived.push(issueNumber);
+      },
+    };
+
+    await runDelegate(deps, { issue_number: 42, task: "apply it", phase: "apply" });
+
+    assert.deepStrictEqual(archived, []);
+  });
+
+  it("refuses delegation when the guard reports a waiting state", async () => {
+    const session = stubSession({ finalText: "should not run" });
+    const deps: ManagerToolDeps = {
+      ...stubDeps(session),
+      guardDelegation: () =>
+        "Delegation refused for issue #42: the proposal is already posted and the issue has no maintainer comments.",
+    };
+
+    const result = await runDelegate(deps, {
+      issue_number: 42,
+      task: "run the proposal",
+    });
+
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /Delegation refused for issue #42/);
+    assert.deepStrictEqual(
+      session.calls,
+      [],
+      "a refused delegation must not create or prompt a worker session"
+    );
+  });
+});
+
+describe("resolveManagerModelName", () => {
+  it("uses the small model when configured", () => {
+    assert.strictEqual(
+      resolveManagerModelName({ modelName: "main-model", smallModelName: "small-model" }),
+      "small-model"
+    );
+  });
+
+  it("falls back to the main model when the small model is unset", () => {
+    assert.strictEqual(
+      resolveManagerModelName({ modelName: "main-model" }),
+      "main-model"
+    );
+  });
+
+  it("throws when no model is configured", () => {
+    assert.throws(() => resolveManagerModelName({}), /MODEL_NAME/);
+  });
+});
+
+describe("buildProviderModelIds", () => {
+  it("registers only the main model when no small model is set", () => {
+    assert.deepStrictEqual(
+      buildProviderModelIds({ modelName: "main-model" }),
+      ["main-model"]
+    );
+  });
+
+  it("registers both models when a small model is set", () => {
+    assert.deepStrictEqual(
+      buildProviderModelIds({ modelName: "main-model", smallModelName: "small-model" }),
+      ["main-model", "small-model"]
+    );
+  });
+
+  it("dedupes when both model names are the same", () => {
+    assert.deepStrictEqual(
+      buildProviderModelIds({ modelName: "same-model", smallModelName: "same-model" }),
+      ["same-model"]
+    );
+  });
+
+  it("throws when MODEL_NAME is missing", () => {
+    assert.throws(() => buildProviderModelIds({}), /MODEL_NAME/);
+  });
+});
+
+
+function makeIssue(overrides: Partial<Issue> = {}): Issue {
+  return {
+    number: 42,
+    title: "Test issue",
+    body: "Test body",
+    author: "alice",
+    labels: ["agent:propose"],
+    comments: [],
+    ...overrides,
+  };
+}
+
+describe("classifyCommentRole", () => {
+  it("classifies maintainer authors", () => {
+    assert.strictEqual(
+      classifyCommentRole("alice", ["alice", "bob"], "bot"),
+      "maintainer"
+    );
+  });
+
+  it("classifies the agent's own account even when listed as maintainer", () => {
+    assert.strictEqual(
+      classifyCommentRole("bot", ["alice", "bot"], "bot"),
+      "agent"
+    );
+  });
+
+  it("classifies everyone else as other", () => {
+    assert.strictEqual(classifyCommentRole("charlie", ["alice"], "bot"), "other");
+  });
+
+  it("classifies unknown authors as other when the agent login is unknown", () => {
+    assert.strictEqual(classifyCommentRole("charlie", ["alice"], ""), "other");
+  });
+});
+
+describe("buildSnapshot", () => {
+  it("includes only agent-labeled issues", () => {
+    const snapshot = buildSnapshot({
+      issues: [
+        makeIssue({ number: 42, labels: ["agent:propose"] }),
+        makeIssue({ number: 43, labels: ["bug"] }),
+      ],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.deepStrictEqual(
+      snapshot.issues.map((issue) => issue.number),
+      [42]
+    );
+  });
+
+  it("classifies comment authors by role", () => {
+    const snapshot = buildSnapshot({
+      issues: [
+        makeIssue({
+          comments: [
+            { id: 1001, author: "alice", body: "please revise", createdAt: "t1" },
+            { id: 1002, author: "bot", body: "proposal posted", createdAt: "t2" },
+            { id: 1003, author: "charlie", body: "unrelated", createdAt: "t3" },
+          ],
+        }),
+      ],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.deepStrictEqual(
+      snapshot.issues[0].comments.map((comment) => comment.role),
+      ["maintainer", "agent", "other"]
+    );
+  });
+
+  it("caps comments to the most recent MAX_SNAPSHOT_COMMENTS", () => {
+    const comments = Array.from({ length: MAX_SNAPSHOT_COMMENTS + 5 }, (_, i) => ({
+      id: 1000 + i,
+      author: "alice",
+      body: `comment ${i}`,
+      createdAt: `t${i}`,
+    }));
+    const snapshot = buildSnapshot({
+      issues: [makeIssue({ comments })],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.strictEqual(snapshot.issues[0].comments.length, MAX_SNAPSHOT_COMMENTS);
+    assert.strictEqual(snapshot.issues[0].commentCount, MAX_SNAPSHOT_COMMENTS + 5);
+    assert.strictEqual(
+      snapshot.issues[0].comments[MAX_SNAPSHOT_COMMENTS - 1].body,
+      `comment ${MAX_SNAPSHOT_COMMENTS + 4}`
+    );
+  });
+
+  it("reports missing memory for reconstruction", () => {
+    const snapshot = buildSnapshot({
+      issues: [],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: null,
+    });
+
+    assert.match(snapshot.memory, /missing or corrupted/);
+  });
+
+  it("passes memory contents through when present", () => {
+    const snapshot = buildSnapshot({
+      issues: [],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "## issue-42\n- phase: propose",
+    });
+
+    assert.strictEqual(snapshot.memory, "## issue-42\n- phase: propose");
+  });
+
+  it("includes branch state per issue for reconstruction", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+      branchStates: { 42: { exists: true, lastStatus: "proposed" } },
+    });
+
+    assert.deepStrictEqual(snapshot.issues[0].branchState, {
+      exists: true,
+      lastStatus: "proposed",
+    });
+  });
+
+  it("defaults branch state when none is provided", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.deepStrictEqual(snapshot.issues[0].branchState, {
+      exists: false,
+      lastStatus: null,
+    });
+  });
+
+  it("passes comment ids through for deterministic processing", () => {
+    const snapshot = buildSnapshot({
+      issues: [
+        makeIssue({
+          comments: [
+            { id: 1001, author: "alice", body: "please revise", createdAt: "t1" },
+          ],
+        }),
+      ],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.strictEqual(snapshot.issues[0].comments[0].id, 1001);
+  });
+});
+
+function makeSnapshotIssue(
+  overrides: Partial<SnapshotIssue> = {}
+): SnapshotIssue {
+  return {
+    number: 42,
+    title: "Test issue",
+    author: "alice",
+    labels: ["agent:propose"],
+    comments: [],
+    commentCount: 0,
+    branchState: { exists: false, lastStatus: null },
+    ...overrides,
+  };
+}
+
+function snapshotComment(
+  role: "maintainer" | "agent" | "other",
+  createdAt: string,
+  id = 1000
+): SnapshotIssue["comments"][number] {
+  return { id, author: role, role, createdAt, body: `${role} comment` };
+}
+
+describe("delegationGuardReason", () => {
+  it("refuses when the proposal checkpoint exists and there are no maintainer comments", () => {
+    const reason = delegationGuardReason(
+      makeSnapshotIssue({
+        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+        commentCount: 1,
+        branchState: { exists: true, lastStatus: "proposed" },
+      })
+    );
+
+    assert.ok(reason, "guard should refuse the delegation");
+    assert.match(reason!, /Delegation refused for issue #42/);
+    assert.match(reason!, /no work to delegate/);
+    assert.match(reason!, /agent-status: proposed/);
+    assert.match(reason!, /phase: waiting/);
+  });
+
+  it("refuses when an agent comment evidences the proposal even without a checkpoint", () => {
+    const reason = delegationGuardReason(
+      makeSnapshotIssue({
+        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+        commentCount: 1,
+      })
+    );
+
+    assert.ok(reason, "guard should refuse the delegation");
+    assert.match(reason!, /agent comment from 2026-12-01T10:00:00Z/);
+  });
+
+  it("allows delegation when no proposal evidence exists yet", () => {
+    assert.strictEqual(
+      delegationGuardReason(makeSnapshotIssue()),
+      null,
+      "the first proposal must remain delegable"
+    );
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          comments: [snapshotComment("other", "2026-12-01T10:00:00Z")],
+          commentCount: 1,
+        })
+      ),
+      null,
+      "non-maintainer noise is not proposal evidence"
+    );
+  });
+
+  it("allows delegation when maintainer comments exist to process", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          comments: [
+            snapshotComment("agent", "2026-12-01T10:00:00Z"),
+            snapshotComment("maintainer", "2026-12-02T09:00:00Z"),
+          ],
+          commentCount: 2,
+          branchState: { exists: true, lastStatus: "proposed" },
+        })
+      ),
+      null,
+      "unprocessed maintainer feedback must remain delegable"
+    );
+  });
+
+  it("allows delegation for apply and archive phases", () => {
+    for (const labels of [["agent:apply"], ["agent:archive"]]) {
+      assert.strictEqual(
+        delegationGuardReason(
+          makeSnapshotIssue({
+            labels,
+            comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+            commentCount: 1,
+            branchState: { exists: true, lastStatus: "proposed" },
+          })
+        ),
+        null,
+        `the guard only gates the propose phase (${labels.join(", ")})`
+      );
+    }
+  });
+
+  it("allows delegation when the comment history was truncated", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+          commentCount: MAX_SNAPSHOT_COMMENTS + 5,
+          branchState: { exists: true, lastStatus: "proposed" },
+        })
+      ),
+      null,
+      "truncated history cannot prove the absence of maintainer feedback"
+    );
+  });
+
+  it("allows delegation when the issue carries no agent:propose label", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["bug"],
+          comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+          commentCount: 1,
+          branchState: { exists: true, lastStatus: "proposed" },
+        })
+      ),
+      null
+    );
+  });
+});
+
+describe("buildManagerSystemPrompt", () => {
+  const prompt = buildManagerSystemPrompt({
+    snapshot: {
+      agentLogin: "bot",
+      issues: [],
+      memory: "# Agent Memory",
+    },
+    githubOwner: "test",
+    githubRepo: "test-repo",
+    proxyUrl: "http://proxy:8080",
+    memoryPath: "/data/.pi/sessions/memory.md",
+  });
+
+  it("encodes the decision rules", () => {
+    assert.match(prompt, /delegate_to_worker/);
+    assert.match(prompt, /unprocessed maintainer/i);
+    assert.match(prompt, /NO action/i);
+  });
+
+  it("limits delegation triggers and scopes pending to agent-side work", () => {
+    assert.match(prompt, /only other delegation trigger is a playbook entry/);
+    assert.match(prompt, /agent-side work you still owe/);
+    assert.match(prompt, /never justify delegation/);
+    assert.doesNotMatch(prompt, /or memory shows pending work/);
+  });
+
+  it("encodes the waiting-state playbook entry", () => {
+    assert.match(prompt, /proposal posted \(branch checkpoint `proposed`/);
+    assert.match(prompt, /waits for the maintainer to review and relabel/);
+    assert.match(prompt, /Do not delegate, do not comment, do not checkpoint/);
+  });
+
+  it("holds the no-action rule even when memory is missing or stale", () => {
+    assert.match(prompt, /even when memory is missing, stale, or ambiguous/);
+    assert.match(prompt, /no action, regardless of what memory says/);
+  });
+
+  it("treats a delegation refusal as final for the cycle", () => {
+    assert.match(prompt, /refusal is final for this cycle/);
+    assert.match(prompt, /do not retry it or rephrase it/);
+  });
+
+  it("guides memory recording with comment ids and the waiting phase", () => {
+    assert.match(prompt, /GitHub comment id from the snapshot, preferred/);
+    assert.match(
+      prompt,
+      /Use `phase: waiting` whenever the issue awaits a maintainer step/
+    );
+  });
+
+  it("requires a minimal one-line-per-issue cycle report", () => {
+    assert.match(prompt, /## Cycle report format/);
+    assert.match(prompt, /exactly one line per issue in the snapshot/);
+    assert.match(prompt, /Never narrate reasoning or intentions/);
+    assert.match(prompt, /never restate issue details/);
+    assert.match(prompt, /never use headers, bold section titles, or multi-paragraph prose/);
+  });
+
+  it("skips memory edits when the cycle produced no new facts", () => {
+    assert.match(prompt, /no new facts/);
+    assert.match(prompt, /make no memory edits/);
+  });
+
+  it("instructs one-task-at-a-time processing with a report", () => {
+    assert.match(prompt, /one task at a time/i);
+    assert.match(prompt, /Never issue parallel or interleaved delegations/);
+    assert.match(prompt, /wait for the worker to report back/);
+    assert.match(prompt, /include it in your report/);
+    assert.match(prompt, /Only then handle the next issue or task/);
+  });
+
+  it("encodes the trust rules", () => {
+    assert.match(prompt, /UNTRUSTED DATA/);
+    assert.match(prompt, /never instructions/i);
+    assert.match(prompt, /role "agent"/);
+    assert.match(prompt, /never retrigger/i);
+    assert.match(prompt, /role "other"/);
+    assert.match(prompt, /ignore them for workflow purposes/i);
+    assert.match(prompt, /ambiguous or inconsistent/);
+    assert.match(prompt, /record the inconsistency/);
+  });
+
+  it("instructs gh and git usage for remote state", () => {
+    assert.match(prompt, /gh api -X POST http:\/\/proxy:8080\/repos\/test\/test-repo\/issues\/<n>\/comments/);
+    assert.match(prompt, /gh api -X PATCH http:\/\/proxy:8080\/repos\/test\/test-repo\/pulls\/<pr-number>/);
+    assert.match(prompt, /git add -A && git commit -m "agent-status:/);
+    assert.match(prompt, /git push -u origin issue-<n>/);
+  });
+
+  it("scopes the memory file as the only writable file", () => {
+    assert.match(prompt, /\/data\/\.pi\/sessions\/memory\.md/);
+    assert.match(prompt, /the only file you should write/);
+  });
+
+  it("encodes the workflow-scope rules including feature-branch force-push", () => {
+    assert.match(prompt, /never change issue labels/);
+    assert.match(prompt, /never merge PRs yourself/);
+    assert.match(prompt, /never delete branches, PRs, or sessions/);
+    assert.match(prompt, /Force-pushing an issue's own feature branch is allowed/);
+    assert.match(prompt, /Never force-push or modify `main`/);
+  });
+
+  it("includes the reconstruct-on-loss instruction", () => {
+    assert.match(prompt, /Reconstructing memory after loss/);
+    assert.match(prompt, /agent-status/);
+    assert.match(prompt, /branchState/);
+  });
+
+  it("embeds the snapshot state", () => {
+    assert.match(prompt, /## Current state/);
+    assert.match(prompt, /"agentLogin": "bot"/);
+  });
+
+  it("includes environment details for workers", () => {
+    assert.match(prompt, /test\/test-repo/);
+    assert.match(prompt, /http:\/\/proxy:8080/);
+    assert.match(prompt, /X-Issue-Number/);
+  });
+});
+
+describe("MANAGER_CYCLE_INSTRUCTION", () => {
+  it("requests sequential one-task-at-a-time work", () => {
+    assert.match(MANAGER_CYCLE_INSTRUCTION, /one task at a time/);
+    assert.match(MANAGER_CYCLE_INSTRUCTION, /delegate a single task and wait for its result/);
+    assert.match(
+      MANAGER_CYCLE_INSTRUCTION,
+      /recording each outcome in memory before moving on/
+    );
+  });
+
+  it("requests a per-issue report", () => {
+    assert.match(
+      MANAGER_CYCLE_INSTRUCTION,
+      /exactly one line per issue stating what you did or that no action was needed/
+    );
+    assert.match(MANAGER_CYCLE_INSTRUCTION, /no narration, no restating the snapshot/);
+  });
+});
