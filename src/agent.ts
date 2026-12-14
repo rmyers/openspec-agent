@@ -24,6 +24,7 @@ import {
   type WorkerSession,
 } from "./manager.js";
 import { memoryFilePath, readMemoryFile, seedMemoryFile } from "./memory.js";
+import type { LocalBranchEvidence } from "./evidence.js";
 
 export interface Issue {
   number: number;
@@ -156,6 +157,58 @@ export function parseAgentStatusTag(commitMessage: string): StateInfo | null {
   return { status, taskNumber };
 }
 
+// readBranchEvidence reads an issue branch's local and remote shas plus the
+// latest agent-status checkpoint from the repository clone. The local branch
+// takes precedence for the checkpoint; the remote-tracking ref is the fallback
+// so state survives on a fresh clone. Kept as a plain function so it can be
+// unit-tested against a throwaway repository.
+export function readBranchEvidence(
+  repoPath: string,
+  issueNumber: number
+): LocalBranchEvidence {
+  const branchName = `issue-${issueNumber}`;
+  const git = (command: string): string | null => {
+    try {
+      return execSync(`git ${command}`, {
+        cwd: repoPath,
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+      }).trim();
+    } catch {
+      return null;
+    }
+  };
+
+  const localSubject = git(`log -1 --format=%s ${branchName}`);
+  const remoteSubject =
+    localSubject === null
+      ? git(`log -1 --format=%s origin/${branchName}`)
+      : null;
+  const subject = localSubject ?? remoteSubject;
+
+  let lastStatus: AgentStatus | null = null;
+  let taskNumber: number | undefined;
+  if (subject !== null) {
+    const state = parseAgentStatusTag(subject);
+    if (state) {
+      lastStatus = state.status;
+      taskNumber = state.taskNumber;
+    }
+  }
+
+  const localSha =
+    localSubject === null ? null : git(`rev-parse refs/heads/${branchName}`);
+  const remoteSha = git(`rev-parse refs/remotes/origin/${branchName}`);
+
+  return {
+    exists: localSha !== null || remoteSha !== null,
+    localSha,
+    remoteSha,
+    lastStatus,
+    taskNumber,
+  };
+}
+
 export class Agent {
   private config: AgentConfig;
   private running = false;
@@ -203,25 +256,12 @@ export class Agent {
   // agent-status checkpoint, so the manager can reconstruct memory after loss
   // without running git itself.
   private readBranchState(issueNumber: number): BranchState {
-    const branchName = `issue-${issueNumber}`;
-    for (const ref of [branchName, `origin/${branchName}`]) {
-      try {
-        const output = execSync(`git log -1 --format=%s ${ref}`, {
-          cwd: this.config.repoPath,
-          encoding: "utf8",
-          stdio: ["pipe", "pipe", "pipe"],
-        });
-        const state = parseAgentStatusTag(output);
-        return {
-          exists: true,
-          lastStatus: state ? state.status : null,
-          taskNumber: state?.taskNumber,
-        };
-      } catch {
-        // Try the next ref.
-      }
-    }
-    return { exists: false, lastStatus: null };
+    const evidence = readBranchEvidence(this.config.repoPath, issueNumber);
+    return {
+      exists: evidence.exists,
+      lastStatus: evidence.lastStatus,
+      taskNumber: evidence.taskNumber,
+    };
   }
 
   // resolveAgentLogin fetches the agent's own GitHub account once per process

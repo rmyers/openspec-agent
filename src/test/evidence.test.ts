@@ -3,7 +3,9 @@ import assert from "node:assert";
 import {
   buildEvidenceQuery,
   parseEvidenceResponse,
+  mergeBranchEvidence,
   EVIDENCE_VERSION,
+  type Evidence,
 } from "../evidence.js";
 
 describe("buildEvidenceQuery", () => {
@@ -271,5 +273,56 @@ describe("parseEvidenceResponse", () => {
     assert.deepStrictEqual(evidence.issues["42"].comments, [
       { id: 1002, author: "bob", createdAt: "x" },
     ]);
+  });
+});
+
+function evidenceWithIssue(): Evidence {
+  return {
+    version: EVIDENCE_VERSION,
+    issues: {
+      "42": {
+        labels: ["agent"],
+        comments: [],
+        prComments: [],
+        branch: { localSha: null, remoteSha: null, lastStatus: null },
+        pr: null,
+      },
+    },
+  };
+}
+
+describe("mergeBranchEvidence", () => {
+  it("folds local shas and status tags into the evidence", () => {
+    const evidence = mergeBranchEvidence(evidenceWithIssue(), {
+      42: {
+        exists: true,
+        localSha: "aaa",
+        remoteSha: "bbb",
+        lastStatus: "proposed",
+      },
+    });
+    assert.deepStrictEqual(evidence.issues["42"].branch, {
+      localSha: "aaa",
+      remoteSha: "bbb",
+      lastStatus: "proposed",
+    });
+  });
+
+  it("prefers the GraphQL ref sha over the remote-tracking ref", () => {
+    const evidence = evidenceWithIssue();
+    evidence.issues["42"].branch.remoteSha = "graphql";
+    mergeBranchEvidence(evidence, {
+      42: { exists: true, localSha: "aaa", remoteSha: "tracking", lastStatus: null },
+    });
+    assert.strictEqual(evidence.issues["42"].branch.remoteSha, "graphql");
+  });
+
+  it("leaves issues without local branch evidence untouched", () => {
+    const evidence = mergeBranchEvidence(evidenceWithIssue(), {});
+    assert.deepStrictEqual(evidence.issues["42"].branch, {
+      localSha: null,
+      remoteSha: null,
+      lastStatus: null,
+    });
   });
 });

@@ -222,3 +222,35 @@ export function parseEvidenceResponse(response: unknown): Evidence {
 
   return { version: EVIDENCE_VERSION, issues };
 }
+
+// LocalBranchEvidence is the local-git half of branch evidence: shas and the
+// latest agent-status tag read from the repository clone.
+export interface LocalBranchEvidence {
+  exists: boolean;
+  localSha: string | null;
+  remoteSha: string | null;
+  lastStatus: AgentStatus | null;
+  taskNumber?: number;
+}
+
+// mergeBranchEvidence folds local git branch evidence into parsed evidence:
+// the local sha and latest agent-status tag come from git, and the remote sha
+// prefers the GraphQL ref value, falling back to the local remote-tracking
+// ref. Mutates and returns the evidence. Kept pure so it can be unit-tested.
+export function mergeBranchEvidence(
+  evidence: Evidence,
+  branches: Record<number, LocalBranchEvidence>
+): Evidence {
+  for (const [key, issue] of Object.entries(evidence.issues)) {
+    const local = branches[Number(key)];
+    if (!local) {
+      continue;
+    }
+    issue.branch.localSha = local.localSha;
+    if (issue.branch.remoteSha === null) {
+      issue.branch.remoteSha = local.remoteSha;
+    }
+    issue.branch.lastStatus = local.lastStatus;
+  }
+  return evidence;
+}
