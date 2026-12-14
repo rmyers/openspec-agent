@@ -35,6 +35,7 @@ export interface Issue {
 }
 
 export interface Comment {
+  id: number;
   author: string;
   body: string;
   createdAt: string;
@@ -84,6 +85,7 @@ interface RestIssue {
 }
 
 interface RestComment {
+  id: number;
   user: { login: string } | null;
   body: string;
   created_at: string;
@@ -388,6 +390,7 @@ export class Agent {
       )
     ) as RestComment[];
     return comments.map((comment) => ({
+      id: comment.id,
       author: comment.user?.login ?? "",
       body: comment.body,
       createdAt: comment.created_at,

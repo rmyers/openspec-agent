@@ -251,9 +251,11 @@ these fields:
 - `phase`: `propose` | `apply` | `archive` | `waiting` | `none` — the workflow
   phase recorded for the issue
 - `labels`: the issue's current agent labels, comma-separated
-- `last-processed-comment`: id or timestamp of the newest maintainer comment
-  already processed, or `none`
-- `pending`: work awaiting completion, or `none`
+- `last-processed-comment`: GitHub comment id (preferred) or timestamp of the
+  newest maintainer comment already processed, or `none`
+- `pending`: agent-side work awaiting completion (a failed checkpoint, an
+  unfinished retry), or `none` — maintainer-side steps such as review or label
+  changes are never pending and never justify delegating work
 - `last-error`: the most recent worker error for this issue, or `none`
 - `notes`: free-form observations (inconsistencies, reconstruction markers)
 

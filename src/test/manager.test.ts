@@ -291,9 +291,9 @@ describe("buildSnapshot", () => {
       issues: [
         makeIssue({
           comments: [
-            { author: "alice", body: "please revise", createdAt: "t1" },
-            { author: "bot", body: "proposal posted", createdAt: "t2" },
-            { author: "charlie", body: "unrelated", createdAt: "t3" },
+            { id: 1001, author: "alice", body: "please revise", createdAt: "t1" },
+            { id: 1002, author: "bot", body: "proposal posted", createdAt: "t2" },
+            { id: 1003, author: "charlie", body: "unrelated", createdAt: "t3" },
           ],
         }),
       ],
@@ -310,6 +310,7 @@ describe("buildSnapshot", () => {
 
   it("caps comments to the most recent MAX_SNAPSHOT_COMMENTS", () => {
     const comments = Array.from({ length: MAX_SNAPSHOT_COMMENTS + 5 }, (_, i) => ({
+      id: 1000 + i,
       author: "alice",
       body: `comment ${i}`,
       createdAt: `t${i}`,
@@ -379,6 +380,23 @@ describe("buildSnapshot", () => {
       lastStatus: null,
     });
   });
+
+  it("passes comment ids through for deterministic processing", () => {
+    const snapshot = buildSnapshot({
+      issues: [
+        makeIssue({
+          comments: [
+            { id: 1001, author: "alice", body: "please revise", createdAt: "t1" },
+          ],
+        }),
+      ],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+
+    assert.strictEqual(snapshot.issues[0].comments[0].id, 1001);
+  });
 });
 
 function makeSnapshotIssue(
@@ -398,9 +416,10 @@ function makeSnapshotIssue(
 
 function snapshotComment(
   role: "maintainer" | "agent" | "other",
-  createdAt: string
+  createdAt: string,
+  id = 1000
 ): SnapshotIssue["comments"][number] {
-  return { author: role, role, createdAt, body: `${role} comment` };
+  return { id, author: role, role, createdAt, body: `${role} comment` };
 }
 
 describe("delegationGuardReason", () => {

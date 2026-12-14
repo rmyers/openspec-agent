@@ -115,6 +115,7 @@ export type CommentRole = "maintainer" | "agent" | "other";
 export const MAX_SNAPSHOT_COMMENTS = 20;
 
 export interface SnapshotComment {
+  id: number;
   author: string;
   role: CommentRole;
   createdAt: string;
@@ -190,6 +191,7 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
       author: issue.author,
       labels: issue.labels,
       comments: comments.map((comment: Comment) => ({
+        id: comment.id,
         author: comment.author,
         role: classifyCommentRole(comment.author, maintainers, agentLogin),
         createdAt: comment.createdAt,
