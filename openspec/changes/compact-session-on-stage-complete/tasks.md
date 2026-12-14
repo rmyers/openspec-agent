@@ -8,5 +8,5 @@
 
 ## 2. Documentation and Verification
 
-- [ ] 2.1 Update the Session Management section of `docs/architecture.md` to describe stage-boundary compaction (which stages compact, failure tolerance, archive skip)
+- [x] 2.1 Update the Session Management section of `docs/architecture.md` to describe stage-boundary compaction (which stages compact, failure tolerance, archive skip)
 - [ ] 2.2 Run `npm run lint`, `npm run typecheck`, `npm run build`, and `npm test`; fix any issues found
