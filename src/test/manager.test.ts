@@ -447,7 +447,12 @@ describe("buildSnapshot", () => {
       reviewDecision: "APPROVED",
     });
     assert.deepStrictEqual(snapshot.issues[0].prComments, [
-      { id: 2001, author: "alice", createdAt: "2026-12-03T08:00:00Z" },
+      {
+        id: 2001,
+        author: "alice",
+        role: "maintainer",
+        createdAt: "2026-12-03T08:00:00Z",
+      },
     ]);
   });
 
@@ -587,21 +592,131 @@ describe("delegationGuardReason", () => {
     );
   });
 
-  it("allows delegation for apply and archive phases", () => {
-    for (const labels of [["agent:apply"], ["agent:archive"]]) {
-      assert.strictEqual(
-        delegationGuardReason(
-          makeSnapshotIssue({
-            labels,
-            comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
-            commentCount: 1,
-            branchState: { exists: true, lastStatus: "proposed" },
-          })
-        ),
-        null,
-        `the guard only gates the propose phase (${labels.join(", ")})`
-      );
-    }
+  it("refuses at pr-ready with no PR interaction and no review decision", () => {
+    const reason = delegationGuardReason(
+      makeSnapshotIssue({
+        labels: ["agent"],
+        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+        commentCount: 1,
+        branchState: { exists: true, lastStatus: "pr-ready" },
+        pr: {
+          number: 7,
+          state: "OPEN",
+          merged: false,
+          reviewDecision: null,
+        },
+      })
+    );
+
+    assert.ok(reason, "guard should refuse the delegation");
+    assert.match(reason!, /Delegation refused for issue #42/);
+    assert.match(reason!, /agent-status: pr-ready/);
+    assert.match(reason!, /waits for maintainer review/);
+    assert.match(reason!, /phase: waiting/);
+  });
+
+  it("allows delegation at pr-ready when the review decision exists", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: {
+            number: 7,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: "APPROVED",
+          },
+        })
+      ),
+      null,
+      "an approval must remain delegable (archive)"
+    );
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: {
+            number: 7,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: "CHANGES_REQUESTED",
+          },
+        })
+      ),
+      null,
+      "a change request must remain delegable (revision)"
+    );
+  });
+
+  it("allows delegation at pr-ready when a maintainer commented on the PR", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: {
+            number: 7,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: null,
+          },
+          prComments: [
+            {
+              id: 2001,
+              author: "alice",
+              role: "maintainer",
+              createdAt: "2026-12-03T08:00:00Z",
+            },
+          ],
+        })
+      ),
+      null,
+      "maintainer PR interaction must remain delegable"
+    );
+  });
+
+  it("allows delegation at pr-ready when no PR is tracked", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: null,
+        })
+      ),
+      null,
+      "an unprovable PR state must not be refused"
+    );
+  });
+
+  it("allows implementation continuation past the propose phase", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+          commentCount: 1,
+          branchState: { exists: true, lastStatus: "pr-created" },
+        })
+      ),
+      null,
+      "the proposal-waiting refusal applies only while the issue is in the propose phase"
+    );
+  });
+
+  it("refuses for the plain agent label too", () => {
+    const reason = delegationGuardReason(
+      makeSnapshotIssue({
+        labels: ["agent"],
+        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+        commentCount: 1,
+        branchState: { exists: true, lastStatus: "proposed" },
+      })
+    );
+    assert.ok(reason, "guard should refuse the delegation");
+    assert.match(reason!, /comment with apply intent/);
   });
 
   it("allows delegation when the comment history was truncated", () => {
@@ -618,7 +733,7 @@ describe("delegationGuardReason", () => {
     );
   });
 
-  it("allows delegation when the issue carries no agent:propose label", () => {
+  it("allows delegation when the issue carries no agent label", () => {
     assert.strictEqual(
       delegationGuardReason(
         makeSnapshotIssue({

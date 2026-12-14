@@ -153,8 +153,14 @@ export interface SnapshotIssue {
   commentCount: number;
   branchState: BranchState;
   pr: SnapshotPR | null;
-  // PR comment ids/authors/timestamps from the fresh evidence (no bodies).
-  prComments: Array<{ id: number; author: string; createdAt: string }>;
+  // PR comment ids/authors/timestamps from the fresh evidence (no bodies),
+  // classified by author role so the guard can prove PR interaction.
+  prComments: Array<{
+    id: number;
+    author: string;
+    role: CommentRole;
+    createdAt: string;
+  }>;
 }
 
 export interface BranchState {
@@ -238,7 +244,12 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
             reviewDecision: evidenceIssue.pr.reviewDecision,
           }
         : null,
-      prComments: evidenceIssue?.prComments ?? [],
+      prComments: (evidenceIssue?.prComments ?? []).map((comment) => ({
+        id: comment.id,
+        author: comment.author,
+        role: classifyCommentRole(comment.author, maintainers, agentLogin),
+        createdAt: comment.createdAt,
+      })),
     });
   }
   return {
@@ -253,22 +264,47 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
 
 // delegationGuardReason deterministically decides whether a delegation for an
 // issue can be justified from the snapshot alone. It refuses only when the
-// state proves the issue is waiting on the maintainer: an agent:propose issue
-// whose proposal is already posted (branch checkpoint or agent comment) and
-// which has no maintainer comments to process. Anything less provable returns
-// null so legitimate work — first proposals, retries after failures, feedback
-// processing — is never blocked. Kept pure so it can be unit-tested.
+// state proves the workflow is waiting on the maintainer, in one of two
+// waiting states: an in-scope issue whose proposal is already posted (branch
+// checkpoint or agent comment) while still in the propose phase with no
+// maintainer comments to process, or a pr-ready checkpoint whose pull request
+// has no maintainer PR interaction and no review decision. Anything less
+// provable returns null so legitimate work — first proposals, retries after
+// failures, feedback processing, implementation continuation — is never
+// blocked. Kept pure so it can be unit-tested.
 export function delegationGuardReason(issue: SnapshotIssue): string | null {
-  const labels = new Set(issue.labels);
-  if (labels.has("agent:apply") || labels.has("agent:archive")) {
-    return null;
-  }
-  if (!labels.has("agent:propose")) {
+  if (!isInScopeIssue(issue.labels)) {
     return null;
   }
   if (issue.commentCount > issue.comments.length) {
     // The comment history was truncated, so the full list is not visible and
     // the guard cannot prove there is no maintainer feedback. Stay out of the way.
+    return null;
+  }
+
+  // Waiting state: pr-ready with no maintainer PR interaction and no review
+  // decision — the pull request waits for maintainer review.
+  if (issue.branchState.lastStatus === "pr-ready" && issue.pr) {
+    const hasMaintainerPrComment = issue.prComments.some(
+      (comment) => comment.role === "maintainer"
+    );
+    if (!hasMaintainerPrComment && issue.pr.reviewDecision === null) {
+      return (
+        `Delegation refused for issue #${issue.number}: the branch is at agent-status: pr-ready ` +
+        `and PR #${issue.pr.number} has no maintainer comments and no review decision, so there is ` +
+        "no implementation work to delegate — the PR waits for maintainer review. Do not retry " +
+        `this delegation. Update memory for issue #${issue.number} (phase: waiting, pending: none) ` +
+        "and take no action for this issue."
+      );
+    }
+  }
+
+  // Waiting state: proposal posted while the issue is still in the propose
+  // phase, with no maintainer comments to process.
+  const pastPropose =
+    issue.branchState.lastStatus !== null &&
+    issue.branchState.lastStatus !== "proposed";
+  if (pastPropose) {
     return null;
   }
   if (issue.comments.some((comment) => comment.role === "maintainer")) {
@@ -291,8 +327,8 @@ export function delegationGuardReason(issue: SnapshotIssue): string | null {
   return (
     `Delegation refused for issue #${issue.number}: the proposal is already posted ` +
     `(${evidence.join(" and ")}) and the issue has no maintainer comments, so there is ` +
-    "no work to delegate — the next step belongs to the maintainer (review and relabel " +
-    `to agent:apply). Do not retry this delegation. Update memory for issue #${issue.number} ` +
+    "no work to delegate — the next step belongs to the maintainer (review and comment " +
+    `with apply intent). Do not retry this delegation. Update memory for issue #${issue.number} ` +
     "(phase: waiting, pending: none) and take no action for this issue."
   );
 }

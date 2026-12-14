@@ -19,7 +19,7 @@
 ## 4. Manager intent playbook
 
 - [x] 4.1 Rework the manager system prompt for the intent-driven workflow: phase derivation from memory and GitHub state; bounded intent categories with examples (revision feedback, apply intent, PR change request, PR approval); ambiguous intent records and waits; PR interaction rules (change request revises implementation, approval verifies the maintainer via `gh api` reviews then delegates archive); trust and classification rules extended to PR comments; memory guidance for the new fields; verify with prompt unit tests
-- [ ] 4.2 Rework the delegation guard for both waiting states: refuse when an `agent`-labeled issue has a posted proposal with no maintainer comments, or a `pr-ready` checkpoint with no maintainer PR interaction and no review decision; never refuse unprovable states; verify with unit tests covering both waiting states and the allow cases
+- [x] 4.2 Rework the delegation guard for both waiting states: refuse when an `agent`-labeled issue has a posted proposal with no maintainer comments, or a `pr-ready` checkpoint with no maintainer PR interaction and no review decision; never refuse unprovable states; verify with unit tests covering both waiting states and the allow cases
 - [ ] 4.3 Update `docs/architecture.md` with the new state machine (single label, intent-driven transitions, PR-driven archive) and the signal lifecycle; verify the diagram matches design.md
 
 ## 5. Integration verification
