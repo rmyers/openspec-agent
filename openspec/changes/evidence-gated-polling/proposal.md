@@ -2,37 +2,42 @@
 
 ## Why
 
-Every poll cycle currently starts a manager LLM session regardless of whether anything changed on GitHub. Idle cycles burn tokens, produce verbose reports, and give the small manager model chances to drift (live runs showed it delegating work for issues that were waiting on the maintainer). A deterministic TypeScript layer can decide "is there anything to do?" from cheap evidence — ids and shas only — and call the manager only when there is new input.
+The label-driven phase machine (`agent:propose` → `agent:apply` → `agent:archive`) is too restrictive: every transition requires a maintainer to change labels, and the manager runs on every poll regardless of whether anything changed. Maintainers naturally express intent through comments ("apply this change") and pull request reviews (approve / request changes). The workflow should follow those signals: one opt-in label, intent-driven phases, PR-review-driven archive — with a deterministic evidence gate deciding when the manager runs at all.
 
-Branch: `evidence-gated-polling`, off `main` (the manager agent loop landed in main via PR #5; this change builds on it). No GitHub issue number: this is user-driven design work.
+Branch: `evidence-gated-polling`, off `main`. No GitHub issue number: this is user-driven design work.
 
 ## What Changes
 
-- New `src/evidence.ts`: one GraphQL evidence query per poll through the existing proxy (`gh api <proxy>/graphql` — the proxy already routes `/graphql` to `api.github.com` with token injection), selecting only issue numbers, label names, comment `databaseId`/author/createdAt, PR number/state/merged/headRefName/headRefOid, and `issue-*` branch refs; plus local branch shas and `agent-status:` tags from git. No comment or issue bodies.
-- New TS-owned `evidence.json` in `SESSIONS_DIR` (ids and shas only, never committed): the canonical diffable observation record. `memory.md` remains manager-owned; the files do not overlap.
-- New gate in `pollOnce`: the manager session runs only when the evidence diff shows new input — new maintainer comment ids, label changes, issue added/removed, PR state/merged change, or manager-written signals — or when the evidence file is missing/corrupt. Otherwise the poll logs one line and makes zero LLM calls.
-- Manager wake-up signals: on worker failure or pending agent-side work the manager writes a signal into `evidence.json`; TS rewrites the file with observed evidence before each manager cycle, so a signal is consumed by the next poll's diff and fires exactly one follow-up cycle.
-- Manager snapshot includes the fresh evidence and any signals from the previous file; prompt documents the signal convention.
-- Idle polls cost one small GraphQL call and zero LLM tokens.
+- **Single `agent` label** opts an issue into the workflow; phase derives from memory and GitHub state, never from labels. Legacy `agent:*` labels stay in scope for compatibility; phase labels are ignored.
+- **Intent-driven transitions**: maintainer issue comments drive the propose phase — revision feedback revises the proposal, apply/approve intent ("apply this change") starts the apply stage, ambiguous intent records and waits.
+- **PR-driven review loop**: maintainer PR comments or `CHANGES_REQUESTED` reviews revise the implementation; an `APPROVED` review by a maintainer triggers archive (merge PR + archive spec via the existing workflow). The `agent:archive` label is retired.
+- **Evidence gate** (new `src/evidence.ts`): one GraphQL query per poll selecting only ids, authors, timestamps, labels, states, `reviewDecision`, and shas — issue comments, PR comments, PR state/review state, branch refs — persisted to a TS-owned `evidence.json` (never committed, separate from manager memory.md).
+- **Gate**: the manager cycle runs only when the evidence diff shows new input (new maintainer issue or PR comment, reviewDecision change, PR state/merged change, issue opt-in/opt-out, manager signals) or the evidence file is missing/corrupt; otherwise one log line and zero LLM calls. Agent-produced changes never fire the gate.
+- **Manager wake-up signals**: manager-written failures or pending work in evidence.json fire exactly one follow-up cycle.
+- Manager prompt, memory template, and delegation guard reworked for the single-label, intent-driven model.
 
 ## Out of scope
 
-- No changes to manager decision rules, trust rules, or the delegation guard (unchanged from main).
-- No proxy changes; no heartbeat or fallback manager invocation; no workflow phase or label changes.
-- Branch/PR sha changes do not fire the gate (they are agent outputs); crash recovery relies on the other triggers and the next maintainer input.
+- No changes to worker mechanics (propose/apply/archive commands, per-task commits, post-merge cleanup).
+- No auto-merge outside the archive workflow; trust rules unchanged (maintainer-only triggers, bodies are data).
+- No heartbeat or fallback manager invocation; no proxy changes.
+- PR comment intent beyond change requests and approval is recorded, not acted on.
 
 ## Capabilities
 
 ### New Capabilities
-- `evidence-gating`: deterministic evidence collection, the evidence file format, the diff gate that decides whether a manager cycle runs, and manager wake-up signals.
+- `evidence-gating`: evidence collection, the evidence file format, the diff gate that decides whether a manager cycle runs, and manager wake-up signals.
 
 ### Modified Capabilities
-- `issue-polling`: polling collects minimal evidence (ids/shas) instead of full issue details; full details including comment bodies are fetched only when the gate fires.
+- `issue-polling`: single-label scope; evidence-first polling instead of full-detail fetches every poll.
+- `manager-loop`: gate-fired cycles; intent interpretation; PR comments join classification and trust rules.
+- `workflow-propose`: single-label trigger; apply-intent handoff to the apply stage.
+- `workflow-apply`: apply triggered by a maintainer intent comment; review loop via PR comments and reviews.
+- `workflow-archive`: archive triggered by a maintainer PR approval; label references removed.
 
 ## Impact
 
-- Code: `src/agent.ts` (pollOnce gating, evidence write ordering), new `src/evidence.ts`, `src/manager.ts` (snapshot fields, prompt: evidence contents and signal convention).
-- Tests: unit tests for query building, parsing, projection, and the gate matrix; the test harness fake GitHub gains a `/graphql` endpoint; integration tests for skip, fire, and signal cycles.
-- Docs: `docs/architecture.md` polling section.
+- Code: new `src/evidence.ts`; `src/agent.ts` (label check, pollOnce gating, snapshot PR fields); `src/manager.ts` (prompt playbook, delegation guard, snapshot); `src/memory.ts` (template fields).
+- Tests: unit tests for query building, parsing, projection, gate matrix, guard, and prompt; harness fake GitHub gains a `/graphql` endpoint; integration tests for idle-skip, comment-fires, approval-fires, and the signal loop.
+- Docs: `docs/architecture.md` state machine and polling sections.
 - Runtime: one GraphQL call per poll (point-based rate limit, negligible at 60s intervals); `evidence.json` lives on the existing `pi-sessions` volume.
-- Dependency: builds on the manager agent loop merged into main (PR #5) — snapshot, memory, delegation guard; its manager-loop requirements apply to cycles the gate fires.
