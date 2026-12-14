@@ -7,7 +7,7 @@
 
 ## 2. Memory file (agent-memory)
 
-- [ ] 2.1 Implement memory.md seeding at `.pi/sessions/memory.md` (create template with per-issue section format when missing, never overwrite); verify with unit tests: seeding creates the file, existing content is preserved
+- [x] 2.1 Implement memory.md seeding at `.pi/sessions/memory.md` (create template with per-issue section format when missing, never overwrite); verify with unit tests: seeding creates the file, existing content is preserved
 - [ ] 2.2 Document the memory.md format (phase, last processed comment, pending work, last error per issue) in `docs/architecture.md`; verify the section matches the seeded template from 2.1
 
 ## 3. Manager tools (pi-session-management)
