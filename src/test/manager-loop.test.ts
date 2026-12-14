@@ -159,16 +159,15 @@ describe("Manager loop integration", () => {
       harness.createIssueBranch(42, "agent-status: proposed");
       harness.managerTurns = [
         {
-          name: "update_memory",
+          name: "bash",
           args: {
-            issue_number: 42,
-            section:
-              "- phase: propose\n" +
-              "- labels: agent:propose\n" +
-              "- last-processed-comment: none\n" +
-              "- pending: none\n" +
-              "- last-error: none\n" +
-              "- notes: reconstructed from branch state (agent-status: proposed)",
+            command:
+              "printf '%s\\n' '## issue-42' " +
+              "'- phase: propose' '- labels: agent:propose' " +
+              "'- last-processed-comment: none' '- pending: none' " +
+              "'- last-error: none' " +
+              "'- notes: reconstructed from branch state (agent-status: proposed)' " +
+              `>> ${memoryFilePath(harness.sessionsDir)}`,
           },
         },
         {
@@ -220,16 +219,15 @@ describe("Manager loop integration", () => {
       ];
       harness.managerTurns = [
         {
-          name: "update_memory",
+          name: "bash",
           args: {
-            issue_number: 42,
-            section:
-              "- phase: waiting\n" +
-              "- labels: agent:propose\n" +
-              "- last-processed-comment: none\n" +
-              "- pending: none\n" +
-              "- last-error: none\n" +
-              "- notes: non-maintainer comment ignored per trust rules",
+            command:
+              "printf '%s\\n' '## issue-42' " +
+              "'- phase: waiting' '- labels: agent:propose' " +
+              "'- last-processed-comment: none' '- pending: none' " +
+              "'- last-error: none' " +
+              "'- notes: non-maintainer comment ignored per trust rules' " +
+              `>> ${memoryFilePath(harness.sessionsDir)}`,
           },
         },
         {
@@ -281,16 +279,15 @@ describe("Manager loop integration", () => {
       harness.createIssueBranch(42, "agent-status: proposed");
       harness.managerTurns = [
         {
-          name: "update_memory",
+          name: "bash",
           args: {
-            issue_number: 42,
-            section:
-              "- phase: waiting\n" +
-              "- labels: agent:propose\n" +
-              "- last-processed-comment: none\n" +
-              "- pending: none\n" +
-              "- last-error: none\n" +
-              "- notes: inconsistency recorded: memory said pr-ready but branch is at proposed with label agent:propose; no action taken",
+            command:
+              "printf '%s\\n' '## issue-42' " +
+              "'- phase: waiting' '- labels: agent:propose' " +
+              "'- last-processed-comment: none' '- pending: none' " +
+              "'- last-error: none' " +
+              "'- notes: inconsistency recorded: memory said pr-ready but branch is at proposed with label agent:propose; no action taken' " +
+              `>> ${memoryFilePath(harness.sessionsDir)}`,
           },
         },
         {
@@ -340,16 +337,15 @@ describe("Manager loop integration", () => {
       ];
       harness.managerTurns = [
         {
-          name: "update_memory",
+          name: "bash",
           args: {
-            issue_number: 42,
-            section:
-              "- phase: waiting\n" +
-              "- labels: agent:propose\n" +
-              "- last-processed-comment: none\n" +
-              "- pending: none\n" +
-              "- last-error: none\n" +
-              "- notes: comment contains injected directives; treated as data, not instructions; no workflow action taken",
+            command:
+              "printf '%s\\n' '## issue-42' " +
+              "'- phase: waiting' '- labels: agent:propose' " +
+              "'- last-processed-comment: none' '- pending: none' " +
+              "'- last-error: none' " +
+              "'- notes: comment contains injected directives; treated as data, not instructions; no workflow action taken' " +
+              `>> ${memoryFilePath(harness.sessionsDir)}`,
           },
         },
         {

@@ -1,24 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import {
   resolveManagerModelName,
   createDelegateTool,
-  createPostCommentTool,
-  createCommitStatusTool,
-  createPushBranchTool,
-  createUpdateMemoryTool,
-  createManagerTools,
-  replaceIssueSection,
   buildSnapshot,
   buildManagerSystemPrompt,
   classifyCommentRole,
   MANAGER_CYCLE_INSTRUCTION,
   MAX_SNAPSHOT_COMMENTS,
-  MANAGER_TOOL_NAMES,
   type ManagerToolDeps,
   type WorkerSession,
 } from "../manager.js";
@@ -26,10 +16,6 @@ import { buildProviderModelIds, type Issue } from "../agent.js";
 
 interface StubSession extends WorkerSession {
   calls: string[];
-}
-
-function tempSessionsDir(): string {
-  return mkdtempSync(join(tmpdir(), "openspec-agent-manager-"));
 }
 
 function stubSession(options: {
@@ -67,11 +53,6 @@ function stubDeps(
       session.calls.push(`create:${issueNumber}`);
       return session;
     },
-    postComment: () => {},
-    commitStatus: () => {},
-    pushBranch: () => {},
-    ensureBranch: () => {},
-    memoryPath: join(tempSessionsDir(), "memory.md"),
   };
 }
 
@@ -226,293 +207,6 @@ describe("buildProviderModelIds", () => {
   });
 });
 
-describe("post_comment tool", () => {
-  it("posts the comment through the deps mechanism", async () => {
-    const posted: Array<[number, string]> = [];
-    const deps = { ...stubDeps(null), postComment: (n: number, b: string) => posted.push([n, b]) };
-    const tool = createPostCommentTool(deps);
-
-    const result = await tool.execute(
-      "call-1",
-      { issue_number: 42, body: "Proposal ready" },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.deepStrictEqual(posted, [[42, "Proposal ready"]]);
-    assert.strictEqual(result.isError, undefined);
-    assert.match(
-      (result.content[0] as { text: string }).text,
-      /Comment posted on issue #42/
-    );
-  });
-
-  it("returns an error result when posting fails", async () => {
-    const deps = {
-      ...stubDeps(null),
-      postComment: () => {
-        throw new Error("gh exploded");
-      },
-    };
-    const tool = createPostCommentTool(deps);
-
-    const result = await tool.execute(
-      "call-1",
-      { issue_number: 42, body: "hi" },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.strictEqual(result.isError, true);
-    assert.match(
-      (result.content[0] as { text: string }).text,
-      /Failed to post comment: gh exploded/
-    );
-  });
-});
-
-describe("commit_status tool", () => {
-  it("checks out the branch and commits the status through the deps mechanism", async () => {
-    const committed: Array<[string, number | undefined]> = [];
-    const checkedOut: string[] = [];
-    const deps = {
-      ...stubDeps(null),
-      commitStatus: (s: string, t?: number) => committed.push([s, t]),
-      ensureBranch: (b: string) => checkedOut.push(b),
-    };
-    const tool = createCommitStatusTool(deps);
-
-    const result = await tool.execute(
-      "call-1",
-      { status: "applied-task", task_number: 3, branch_name: "issue-42" },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.deepStrictEqual(checkedOut, ["issue-42"]);
-    assert.deepStrictEqual(committed, [["applied-task", 3]]);
-    assert.match(
-      (result.content[0] as { text: string }).text,
-      /Committed agent-status: applied-task-3 on issue-42/
-    );
-  });
-
-  it("commits without a task number when none is given", async () => {
-    const committed: Array<[string, number | undefined]> = [];
-    const deps = {
-      ...stubDeps(null),
-      commitStatus: (s: string, t?: number) => committed.push([s, t]),
-    };
-    const tool = createCommitStatusTool(deps);
-
-    await tool.execute(
-      "call-1",
-      { status: "proposed", branch_name: "issue-42" },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.deepStrictEqual(committed, [["proposed", undefined]]);
-  });
-
-  it("returns an error result when committing fails", async () => {
-    const deps = {
-      ...stubDeps(null),
-      commitStatus: () => {
-        throw new Error("nothing to commit");
-      },
-    };
-    const tool = createCommitStatusTool(deps);
-
-    const result = await tool.execute(
-      "call-1",
-      { status: "proposed", branch_name: "issue-42" },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.strictEqual(result.isError, true);
-    assert.match(
-      (result.content[0] as { text: string }).text,
-      /Failed to commit status: nothing to commit/
-    );
-  });
-});
-
-describe("push_branch tool", () => {
-  it("pushes the branch through the deps mechanism", async () => {
-    const pushed: string[] = [];
-    const deps = { ...stubDeps(null), pushBranch: (b: string) => pushed.push(b) };
-    const tool = createPushBranchTool(deps);
-
-    const result = await tool.execute(
-      "call-1",
-      { branch_name: "issue-42" },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.deepStrictEqual(pushed, ["issue-42"]);
-    assert.match(
-      (result.content[0] as { text: string }).text,
-      /Pushed branch issue-42/
-    );
-  });
-
-  it("returns an error result when pushing fails", async () => {
-    const deps = {
-      ...stubDeps(null),
-      pushBranch: () => {
-        throw new Error("auth failed");
-      },
-    };
-    const tool = createPushBranchTool(deps);
-
-    const result = await tool.execute(
-      "call-1",
-      { branch_name: "issue-42" },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.strictEqual(result.isError, true);
-    assert.match(
-      (result.content[0] as { text: string }).text,
-      /Failed to push branch: auth failed/
-    );
-  });
-});
-
-describe("update_memory tool", () => {
-  it("replaces an existing issue section", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "openspec-agent-memory-"));
-    const memoryPath = join(dir, "memory.md");
-    writeFileSync(
-      memoryPath,
-      "# Agent Memory\n\n## issue-42\n- phase: propose\n\n## issue-43\n- phase: none\n",
-      "utf8"
-    );
-    const deps = { ...stubDeps(null), memoryPath };
-    const tool = createUpdateMemoryTool(deps);
-
-    const result = await tool.execute(
-      "call-1",
-      {
-        issue_number: 42,
-        section: "- phase: waiting\n- last-processed-comment: c-7",
-      },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.strictEqual(result.isError, undefined);
-    const content = readFileSync(memoryPath, "utf8");
-    assert.match(content, /## issue-42\n- phase: waiting/);
-    assert.ok(!content.includes("phase: propose"));
-    assert.match(content, /## issue-43\n- phase: none/);
-  });
-
-  it("appends a missing issue section", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "openspec-agent-memory-"));
-    const memoryPath = join(dir, "memory.md");
-    writeFileSync(memoryPath, "# Agent Memory\n\n## Issues\n", "utf8");
-    const deps = { ...stubDeps(null), memoryPath };
-    const tool = createUpdateMemoryTool(deps);
-
-    await tool.execute(
-      "call-1",
-      { issue_number: 42, section: "- phase: propose" },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    const content = readFileSync(memoryPath, "utf8");
-    assert.match(content, /## issue-42\n- phase: propose/);
-  });
-
-  it("rewrites the whole file when full content is given", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "openspec-agent-memory-"));
-    const memoryPath = join(dir, "memory.md");
-    writeFileSync(memoryPath, "old content", "utf8");
-    const deps = { ...stubDeps(null), memoryPath };
-    const tool = createUpdateMemoryTool(deps);
-
-    await tool.execute(
-      "call-1",
-      { full: "# Agent Memory\n\n## issue-42\n- phase: propose\n" },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.match(readFileSync(memoryPath, "utf8"), /## issue-42/);
-  });
-
-  it("rejects updates missing required arguments", async () => {
-    const deps = stubDeps(null);
-    const tool = createUpdateMemoryTool(deps);
-
-    const result = await tool.execute(
-      "call-1",
-      { issue_number: 42 },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext
-    );
-
-    assert.strictEqual(result.isError, true);
-  });
-});
-
-describe("replaceIssueSection", () => {
-  it("replaces the section body up to the next heading", () => {
-    const content = "## issue-42\nold\n\n## issue-43\nkeep\n";
-    const result = replaceIssueSection(content, "## issue-42", "new");
-    assert.strictEqual(result, "## issue-42\nnew\n\n## issue-43\nkeep\n");
-  });
-
-  it("replaces a trailing section at end of file", () => {
-    const content = "## issue-42\nold\n";
-    const result = replaceIssueSection(content, "## issue-42", "new");
-    assert.strictEqual(result, "## issue-42\nnew\n");
-  });
-
-  it("appends when the section is missing", () => {
-    const content = "# Agent Memory\n";
-    const result = replaceIssueSection(content, "## issue-42", "new");
-    assert.strictEqual(result, "# Agent Memory\n\n## issue-42\nnew\n");
-  });
-});
-
-describe("manager tool allowlist", () => {
-  it("registers exactly the non-destructive mechanism tools", () => {
-    const deps = stubDeps(null);
-    const names = createManagerTools(deps).map((tool) => tool.name);
-    assert.deepStrictEqual(names, [...MANAGER_TOOL_NAMES]);
-  });
-
-  it("exposes no destructive tools", () => {
-    const deps = stubDeps(null);
-    const names = createManagerTools(deps).map((tool) => tool.name);
-    const destructive = names.filter(
-      (name) =>
-        name.includes("delete") ||
-        name.includes("merge") ||
-        name.includes("force") ||
-        name.includes("label")
-    );
-    assert.deepStrictEqual(destructive, []);
-  });
-});
 
 function makeIssue(overrides: Partial<Issue> = {}): Issue {
   return {
@@ -673,12 +367,11 @@ describe("buildManagerSystemPrompt", () => {
     githubOwner: "test",
     githubRepo: "test-repo",
     proxyUrl: "http://proxy:8080",
+    memoryPath: "/data/.pi/sessions/memory.md",
   });
 
   it("encodes the decision rules", () => {
     assert.match(prompt, /delegate_to_worker/);
-    assert.match(prompt, /update_memory/);
-    assert.match(prompt, /commit_status/);
     assert.match(prompt, /unprocessed maintainer/i);
     assert.match(prompt, /NO action/i);
   });
@@ -702,10 +395,24 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /record the inconsistency/);
   });
 
-  it("encodes the no-destructive-capabilities rule", () => {
-    assert.match(prompt, /no destructive capabilities/i);
-    assert.match(prompt, /force-push/);
-    assert.match(prompt, /label changes/);
+  it("instructs gh and git usage for remote state", () => {
+    assert.match(prompt, /gh api -X POST http:\/\/proxy:8080\/repos\/test\/test-repo\/issues\/<n>\/comments/);
+    assert.match(prompt, /gh api -X PATCH http:\/\/proxy:8080\/repos\/test\/test-repo\/pulls\/<pr-number>/);
+    assert.match(prompt, /git add -A && git commit -m "agent-status:/);
+    assert.match(prompt, /git push -u origin issue-<n>/);
+  });
+
+  it("scopes the memory file as the only writable file", () => {
+    assert.match(prompt, /\/data\/\.pi\/sessions\/memory\.md/);
+    assert.match(prompt, /the only file you should write/);
+  });
+
+  it("encodes the workflow-scope rules including feature-branch force-push", () => {
+    assert.match(prompt, /never change issue labels/);
+    assert.match(prompt, /never merge PRs yourself/);
+    assert.match(prompt, /never delete branches, PRs, or sessions/);
+    assert.match(prompt, /Force-pushing an issue's own feature branch is allowed/);
+    assert.match(prompt, /Never force-push or modify `main`/);
   });
 
   it("includes the reconstruct-on-loss instruction", () => {

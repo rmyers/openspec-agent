@@ -1,6 +1,6 @@
 import { execSync, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   createAgentSession,
   SessionManager,
@@ -13,10 +13,9 @@ import { AgentConfig } from "./config.js";
 import {
   buildManagerSystemPrompt,
   buildSnapshot,
+  createDelegateTool,
   createManagerSystemPromptExtension,
-  createManagerTools,
   MANAGER_CYCLE_INSTRUCTION,
-  MANAGER_TOOL_NAMES,
   resolveManagerModelName,
   type BranchState,
   type ManagerToolDeps,
@@ -141,25 +140,6 @@ export function buildGhApiArgs(
   return args;
 }
 
-// buildStatusCommitMessage renders the agent-status commit message for a state
-// checkpoint. Kept pure so it can be unit-tested without git.
-export function buildStatusCommitMessage(
-  status: AgentStatus,
-  taskNumber?: number
-): string {
-  let message = `agent-status: ${status}`;
-  if (taskNumber !== undefined) {
-    message += `-${taskNumber}`;
-  }
-  return message;
-}
-
-// buildPushCommand renders the git push command for a branch. Kept pure so it
-// can be unit-tested without git.
-export function buildPushCommand(branchName: string): string {
-  return `git push -u origin ${branchName}`;
-}
-
 // parseAgentStatusTag extracts the agent-status checkpoint from a commit
 // message. Kept pure so it can be unit-tested without git.
 export function parseAgentStatusTag(commitMessage: string): StateInfo | null {
@@ -272,6 +252,7 @@ export class Agent {
       githubOwner: this.config.githubOwner,
       githubRepo: this.config.githubRepo,
       proxyUrl: this.config.proxyUrl,
+      memoryPath: resolve(memoryFilePath(this.config.sessionsDir)),
     });
 
     const { runtime, managerModel } = await this.createModelRuntime();
@@ -282,8 +263,7 @@ export class Agent {
       modelRuntime: runtime,
       resourceLoader,
       model: managerModel,
-      customTools: createManagerTools(this.createManagerToolDeps()),
-      tools: [...MANAGER_TOOL_NAMES],
+      customTools: [createDelegateTool(this.createManagerToolDeps())],
     });
 
     console.log(`Running manager cycle with ${snapshot.issues.length} issue(s)`);
@@ -313,11 +293,6 @@ export class Agent {
     return {
       createWorkerSession: (issueNumber) => this.createWorkerSession(issueNumber),
       onArchiveComplete: (issueNumber) => this.cleanupAfterMerge(issueNumber),
-      postComment: (issueNumber, body) => this.postComment(issueNumber, body),
-      commitStatus: (status, taskNumber) => this.commitState(status, taskNumber),
-      pushBranch: (branchName) => this.pushBranch(branchName),
-      ensureBranch: (branchName) => this.ensureBranch(branchName),
-      memoryPath: memoryFilePath(this.config.sessionsDir),
     };
   }
 
@@ -436,77 +411,6 @@ export class Agent {
   // Expose for testing: run a single poll cycle without the interval loop.
   async testPollOnce(): Promise<void> {
     await this.pollOnce();
-  }
-
-  private postComment(issueNumber: number, body: string): void {
-    this.ghApi(
-      `/repos/${this.config.githubOwner}/${this.config.githubRepo}/issues/${issueNumber}/comments`,
-      {
-        method: "POST",
-        input: { body },
-        issueNumber,
-      }
-    );
-    console.log(`Commented on issue #${issueNumber}`);
-  }
-
-  private pushBranch(branchName: string): void {
-    execSync(buildPushCommand(branchName), {
-      cwd: this.config.repoPath,
-      encoding: "utf8",
-    });
-    console.log(`Pushed branch ${branchName}`);
-  }
-
-  private ensureBranch(branchName: string): void {
-    const branchExists = this.branchExists(branchName);
-
-    if (branchExists) {
-      console.log(`Branch ${branchName} already exists, checking out...`);
-      execSync(`git checkout ${branchName}`, {
-        cwd: this.config.repoPath,
-        encoding: "utf8",
-      });
-    } else {
-      console.log(`Creating branch ${branchName}...`);
-      execSync(`git checkout -b ${branchName}`, {
-        cwd: this.config.repoPath,
-        encoding: "utf8",
-      });
-    }
-  }
-
-  private branchExists(branchName: string): boolean {
-    try {
-      execSync(`git rev-parse --verify ${branchName}`, {
-        cwd: this.config.repoPath,
-        encoding: "utf8",
-        stdio: "pipe",
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  private commitState(status: AgentStatus, taskNumber?: number): void {
-    const message = buildStatusCommitMessage(status, taskNumber);
-
-    execSync("git add -A", {
-      cwd: this.config.repoPath,
-      encoding: "utf8",
-    });
-    execSync(`git commit -m "${message}"`, {
-      cwd: this.config.repoPath,
-      encoding: "utf8",
-    });
-
-    console.log(`Committed state: ${message}`);
-  }
-
-  // Expose for testing and future workflow implementation
-  testCommitState(status: AgentStatus, taskNumber?: number): void {
-    this.commitState(status, taskNumber);
   }
 
   // Builds an inline extension that tags every provider request of the

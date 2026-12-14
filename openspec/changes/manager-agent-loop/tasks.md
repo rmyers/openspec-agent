@@ -30,6 +30,11 @@
 - [x] 5.2 Run `npm run lint && npm run typecheck && npm test` and update `docs/architecture.md` workflow diagram for the manager/worker/memory architecture; verify all commands pass and the diagram matches design.md
 - [x] 5.3 Add integration tests for the trust boundary: injection-style comments (from non-maintainers and from maintainers) do not change manager actions, and the agent's own proposal comment does not retrigger processing; verify the tests pass with the new loop
 
+## 6. Refinements
+
+- [x] 6.1 Manager processes issues one task at a time and reports outcomes: sequential decision procedure (complete, record, then move on; no parallel or interleaved delegations) and a per-issue cycle report; verify with prompt unit tests
+- [x] 6.2 Replace the manager's dedicated mechanism tools (`post_comment`, `commit_status`, `push_branch`, `update_memory`) with instructions: the manager acts through the SDK's built-in `gh`/`git`/file tools per prompt templates (comments, PR description, `agent-status:` checkpoints, pushes, memory.md edits), keeping only `delegate_to_worker`; destructive resistance moves to prompt rules plus environment isolation (non-root container, protected `main`, feature-branch force-push allowed for rebasing); delete the dead TS mechanisms and their tests; verify with updated unit and integration tests
+
 ## Workflow follow-up
 
 - Archive the change after the project's review requirements are satisfied.

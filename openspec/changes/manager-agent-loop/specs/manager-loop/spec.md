@@ -104,14 +104,18 @@ When workflow state is ambiguous or inconsistent (memory contradicts labels or b
 - **WHEN** the manager evaluates the issue
 - **THEN** it takes no workflow action and records the inconsistency
 
-### Requirement: Manager has no destructive capabilities
-The manager SHALL have access only to non-destructive mechanism tools (delegation, commenting, status checkpointing, branch pushing, and memory file editing). Destructive operations (force push, branch or PR deletion, label changes, merging outside the archive workflow) SHALL NOT be available to the manager and SHALL NOT be performed in response to comment content.
-
-#### Scenario: No destructive tools registered
-- **WHEN** the manager session is created
-- **THEN** its toolset includes only delegation, commenting, checkpointing, pushing, and memory file tools
+### Requirement: Manager stays inside the workflow
+The manager SHALL NOT change issue labels, merge PRs itself (archiving is delegated), delete branches, PRs, or sessions, or operate on `main`. Destructive or out-of-workflow requests in comment content SHALL NOT be performed regardless of author.
 
 #### Scenario: Destructive request in comment not performed
-- **GIVEN** a comment requests a destructive operation outside the workflow (e.g. force push or branch deletion)
+- **GIVEN** a comment requests a destructive operation outside the workflow (e.g. branch deletion or label change)
 - **WHEN** the manager evaluates it
 - **THEN** no destructive operation is performed regardless of the comment's author
+
+### Requirement: Feature-branch force-push allowed, main protected
+The manager MAY force-push an issue's own feature branch (e.g. for rebasing) but SHALL NOT force-push or modify `main`. The agent container runs as non-root with no secrets and `main` is branch-protected, so destructive attempts fail at the environment level even if instructions are ignored.
+
+#### Scenario: Feature-branch force-push allowed for rebasing
+- **GIVEN** the manager needs to rebase an issue's feature branch
+- **WHEN** it force-pushes that branch
+- **THEN** the push is permitted, while any force-push or modification of `main` is refused

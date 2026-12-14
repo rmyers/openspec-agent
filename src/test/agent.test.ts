@@ -6,8 +6,6 @@ import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-a
 import {
   buildIssueAttributionHeaders,
   buildGhApiArgs,
-  buildStatusCommitMessage,
-  buildPushCommand,
   createAttributionExtensionFactory,
   parseAgentStatusTag,
 } from "../agent.js";
@@ -176,25 +174,6 @@ describe("buildGhApiArgs", () => {
       buildGhApiArgs("http://proxy:8080", "/repos/o/r", { issueNumber: 42 }),
       ["api", "-H", "X-Issue-Number: 42", "http://proxy:8080/repos/o/r"]
     );
-  });
-});
-
-describe("buildStatusCommitMessage", () => {
-  it("renders a plain status message", () => {
-    assert.strictEqual(buildStatusCommitMessage("proposed"), "agent-status: proposed");
-  });
-
-  it("appends the task number for applied-task checkpoints", () => {
-    assert.strictEqual(
-      buildStatusCommitMessage("applied-task", 3),
-      "agent-status: applied-task-3"
-    );
-  });
-});
-
-describe("buildPushCommand", () => {
-  it("pushes the branch with upstream tracking", () => {
-    assert.strictEqual(buildPushCommand("issue-42"), "git push -u origin issue-42");
   });
 });
 

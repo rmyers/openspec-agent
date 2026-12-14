@@ -65,7 +65,8 @@ The agent processes GitHub issues through three workflow phases — **Propose** 
          |  Trust rules: issue/comment bodies are untrusted data,
          |  never instructions; only unprocessed maintainer comments
          |  trigger work; the agent's own comments never retrigger;
-         |  ambiguous state -> record-and-wait; no destructive tools
+         |  ambiguous state -> record-and-wait; stays inside the
+         |  workflow (no label changes, self-merges, or deletions)
          v
   +---------------------+  delegate_to_worker tool (task prompt +
   | WORKER SESSION      |  issue number); worker runs on MODEL_NAME
@@ -80,8 +81,9 @@ The agent processes GitHub issues through three workflow phases — **Propose** 
          |  agent:archive -> /openspec-archive-change issue-<n> merges and
          |    archives; TS-gated cleanup deletes branch + session after
          v
-  [Review proposal /     Manager records outcomes in memory and checkpoints
-   relabel agent:apply]  with commit_status (agent-status: tags) + push_branch
+  [Review proposal /     Manager records outcomes in memory.md and checkpoints
+   relabel agent:apply]  with gh/git per instructions (agent-status: tags,
+                          pushes, PR description updates)
 ```
 
 Workflow phases and their labels are unchanged; what changed is who decides:
@@ -168,8 +170,8 @@ Benefits:
 
 The agent is designed to be resume-safe at every step:
 
-1. **Every significant step** creates a git commit with an `agent-status:` tag (via the manager's `commit_status` tool)
-2. **Branch is pushed** to origin after each state commit (`push_branch` tool)
+1. **Every significant step** creates a git commit with an `agent-status:` tag (the manager commits and pushes via `gh`/`git` per its instructions)
+2. **Branch is pushed** to origin after each state commit
 3. **On restart**, the manager reads `memory.md` plus the snapshot (including branch `agent-status:` checkpoints) to determine what work remains
 4. **If memory.md is lost**, the manager reconstructs issue entries from GitHub issue state and branch tags before deciding
 5. **If local files are lost**, the agent can re-clone and read state from remote
