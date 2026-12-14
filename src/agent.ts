@@ -10,6 +10,7 @@ import {
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { AgentConfig } from "./config.js";
+import { resolveManagerModelName } from "./manager.js";
 
 export interface Issue {
   number: number;
@@ -70,6 +71,25 @@ interface RestPull {
 // only satisfies the SDK's auth check; no LLM secret enters this container.
 const LLM_PROVIDER_ID = "openspec-proxy";
 const LLM_API_KEY_PLACEHOLDER = "proxy-injected";
+
+// buildProviderModelIds lists the model IDs to register on the proxy provider:
+// the main model plus the manager model when it differs. Kept pure so it can be
+// unit-tested without the SDK.
+export function buildProviderModelIds(
+  config: Pick<AgentConfig, "modelName" | "smallModelName">
+): string[] {
+  if (!config.modelName) {
+    throw new Error(
+      "MODEL_NAME environment variable is required to run Pi SDK sessions"
+    );
+  }
+  const modelIds = [config.modelName];
+  const managerModelName = resolveManagerModelName(config);
+  if (managerModelName !== config.modelName) {
+    modelIds.push(managerModelName);
+  }
+  return modelIds;
+}
 
 export class Agent {
   private config: AgentConfig;
@@ -432,38 +452,42 @@ export class Agent {
   // createModelRuntime builds a ModelRuntime whose only provider points at the
   // LLM proxy: requests go to ${proxyUrl}/v1 carrying a placeholder API key
   // that the proxy replaces with the real LLM_API_KEY. MODEL_NAME selects the
-  // model served by that endpoint.
+  // model served by that endpoint, and SMALL_MODEL_NAME (when set) registers the
+  // manager model alongside it.
   private async createModelRuntime() {
-    if (!this.config.modelName) {
-      throw new Error(
-        "MODEL_NAME environment variable is required to run Pi SDK sessions"
-      );
-    }
+    const modelIds = buildProviderModelIds(this.config);
     const runtime = await ModelRuntime.create();
     runtime.registerProvider(LLM_PROVIDER_ID, {
       name: "OpenSpec Proxy LLM",
       baseUrl: `${this.config.proxyUrl.replace(/\/+$/, "")}/v1`,
       apiKey: LLM_API_KEY_PLACEHOLDER,
       api: "openai-completions",
-      models: [
-        {
-          id: this.config.modelName,
-          name: this.config.modelName,
-          reasoning: false,
-          input: ["text"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 128_000,
-          maxTokens: 8_192,
-        },
-      ],
+      models: modelIds.map((id) => ({
+        id,
+        name: id,
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 128_000,
+        maxTokens: 8_192,
+      })),
     });
-    const model = runtime.getModel(LLM_PROVIDER_ID, this.config.modelName);
+    const model = this.requireModel(runtime, this.config.modelName as string);
+    const managerModel = this.requireModel(
+      runtime,
+      resolveManagerModelName(this.config)
+    );
+    return { runtime, model, managerModel };
+  }
+
+  private requireModel(runtime: ModelRuntime, modelName: string) {
+    const model = runtime.getModel(LLM_PROVIDER_ID, modelName);
     if (!model) {
       throw new Error(
-        `Registered model ${this.config.modelName} was not found in the proxy provider`
+        `Registered model ${modelName} was not found in the proxy provider`
       );
     }
-    return { runtime, model };
+    return model;
   }
 
   private async createSessionForIssue(issue: Issue): Promise<void> {
