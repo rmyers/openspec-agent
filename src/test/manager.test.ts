@@ -34,6 +34,9 @@ function stubSession(options: {
       }
     },
     getLastAssistantText: () => options.finalText,
+    compact: async (instructions: string) => {
+      session.calls.push(`compact:${instructions.length}`);
+    },
     dispose: () => {
       session.calls.push("dispose");
     },

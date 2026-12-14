@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import type { ExtensionFactory, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { AgentConfig } from "./config.js";
 import type { AgentStatus, Comment, Issue } from "./agent.js";
+import { buildStageCompactionInstructions } from "./agent.js";
 import type { Evidence } from "./evidence.js";
 
 export function resolveManagerModelName(
@@ -18,6 +19,7 @@ export function resolveManagerModelName(
 export interface WorkerSession {
   prompt(text: string): Promise<void>;
   getLastAssistantText(): string | undefined;
+  compact(instructions: string): Promise<unknown>;
   dispose(): void;
 }
 
@@ -83,6 +85,24 @@ export function createDelegateTool(
         session = await deps.createWorkerSession(params.issue_number);
         await session.prompt(params.task);
         const text = session.getLastAssistantText() ?? "";
+
+        // Compact the session at the stage boundary so later stages start
+        // from a focused summary. Failures are logged and never block the
+        // workflow.
+        if (params.phase === "propose") {
+          try {
+            await session.compact(buildStageCompactionInstructions("propose"));
+            console.log(
+              `Compacted session for issue #${params.issue_number} after propose stage`
+            );
+          } catch (err) {
+            console.error(
+              `Compaction failed after propose stage for issue #${params.issue_number}:`,
+              err
+            );
+          }
+        }
+
         session.dispose();
         session = undefined;
         if (params.phase === "archive" && deps.onArchiveComplete) {
