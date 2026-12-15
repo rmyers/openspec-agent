@@ -152,13 +152,13 @@ to run git, gh, and file tools.
 
 ## Polling and the Evidence Gate
 
-Each poll collects minimal evidence through a single field-selected GraphQL query — issue numbers, label names, comment ids with author logins and timestamps on both issues and pull requests, PR number/state/merged/reviewDecision/head sha, and issue-branch refs with their shas — plus local branch shas and the latest `agent-status:` tag read from git. No comment or issue body text is ever part of the evidence; bodies are only fetched as full issue details when the gate fires.
+Each poll collects minimal evidence through a single field-selected GraphQL query — issue numbers, label names, comment ids with author logins and timestamps on issues, PR conversation comments, and inline PR review comments (review threads), plus PR number/state/merged/reviewDecision/head sha and issue-branch refs with their shas — plus local branch shas and the latest `agent-status:` tag read from git. No comment or issue body text is ever part of the evidence; bodies are only fetched as full issue details when the gate fires.
 
 The collected evidence is diffed against `evidence.json` in the session directory (system-owned, rewritten each poll with observed evidence only). The manager LLM cycle runs only when the diff shows new input:
 
 - the previous evidence file is missing or corrupt (bootstrap/reconstruction)
 - an in-scope issue was added or removed (opt-in via the `agent` label, close, or unlabel)
-- a new maintainer-role comment appeared on the issue or its PR
+- a new maintainer-role comment appeared on the issue, its PR conversation, or its inline PR review comments
 - a PR's `reviewDecision` changed
 - a tracked PR's `state` or `merged` changed
 - the tracked PR was replaced (a different PR now tracks the issue branch)

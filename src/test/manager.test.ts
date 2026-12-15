@@ -425,6 +425,9 @@ describe("buildSnapshot", () => {
             prComments: [
               { id: 2001, author: "alice", createdAt: "2026-12-03T08:00:00Z" },
             ],
+            prReviewComments: [
+              { id: 3001, author: "alice", createdAt: "2026-12-03T09:00:00Z" },
+            ],
             branch: { localSha: null, remoteSha: null, lastStatus: null },
             pr: {
               number: 7,
@@ -454,6 +457,14 @@ describe("buildSnapshot", () => {
         createdAt: "2026-12-03T08:00:00Z",
       },
     ]);
+    assert.deepStrictEqual(snapshot.issues[0].prReviewComments, [
+      {
+        id: 3001,
+        author: "alice",
+        role: "maintainer",
+        createdAt: "2026-12-03T09:00:00Z",
+      },
+    ]);
   });
 
   it("defaults PR fields when evidence has no pull request", () => {
@@ -465,6 +476,7 @@ describe("buildSnapshot", () => {
     });
     assert.strictEqual(snapshot.issues[0].pr, null);
     assert.deepStrictEqual(snapshot.issues[0].prComments, []);
+    assert.deepStrictEqual(snapshot.issues[0].prReviewComments, []);
   });
 
   it("passes manager signals through to the snapshot", () => {
@@ -516,6 +528,7 @@ function makeSnapshotIssue(
     branchState: { exists: false, lastStatus: null },
     pr: null,
     prComments: [],
+    prReviewComments: [],
     ...overrides,
   };
 }
@@ -677,6 +690,33 @@ describe("delegationGuardReason", () => {
     );
   });
 
+  it("allows delegation at pr-ready when a maintainer left an inline review comment", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: {
+            number: 7,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: null,
+          },
+          prReviewComments: [
+            {
+              id: 3001,
+              author: "alice",
+              role: "maintainer",
+              createdAt: "2026-12-03T09:00:00Z",
+            },
+          ],
+        })
+      ),
+      null,
+      "a maintainer inline review comment is PR interaction and must remain delegable"
+    );
+  });
+
   it("allows delegation at pr-ready when no PR is tracked", () => {
     assert.strictEqual(
       delegationGuardReason(
@@ -814,6 +854,16 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /last-processed-pr-comment/);
   });
 
+  it("encodes the inline PR review comment channel", () => {
+    assert.match(prompt, /Inline review comments/);
+    assert.match(prompt, /prReviewComments/);
+    assert.match(
+      prompt,
+      /pulls\/<pr-number>\/comments -H "X-Issue-Number: <n>"/
+    );
+    assert.match(prompt, /last-processed-pr-review-comment/);
+  });
+
   it("handles apply intent before a proposal exists", () => {
     assert.match(prompt, /## Apply intent before a proposal exists/);
     assert.match(prompt, /run the proposal first/);
@@ -854,6 +904,7 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /GitHub comment id from the snapshot, preferred/);
     assert.match(prompt, /last-processed-issue-comment/);
     assert.match(prompt, /last-processed-pr-comment/);
+    assert.match(prompt, /last-processed-pr-review-comment/);
     assert.match(prompt, /last-review-decision/);
     assert.match(
       prompt,

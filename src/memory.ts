@@ -20,6 +20,9 @@ fields:
   the newest maintainer issue comment already processed, or "none"
 - last-processed-pr-comment: GitHub comment id (preferred) or timestamp of the
   newest maintainer pull request comment already processed, or "none"
+- last-processed-pr-review-comment: GitHub comment id (preferred) or timestamp
+  of the newest maintainer inline pull request review comment already processed,
+  or "none"
 - last-review-decision: APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | none
   — the pull request review decision already processed for this issue
 - pending: agent-side work awaiting completion (a failed checkpoint, an

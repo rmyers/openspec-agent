@@ -209,6 +209,81 @@ describe("Evidence-gated polling", () => {
     }
   });
 
+  it("fires exactly one cycle on a new maintainer inline review comment", async () => {
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [
+        commentFixture(
+          "openspec-bot",
+          "Proposal posted: add feature X.",
+          "2026-12-01T10:00:00Z",
+          1001
+        ),
+      ];
+      harness.github.pullRequests = [
+        {
+          number: 7,
+          state: "OPEN",
+          merged: false,
+          reviewDecision: null,
+          headRefName: "issue-42",
+          headRefOid: "abc123",
+          comments: [],
+          reviewThreads: [
+            {
+              comments: [
+                {
+                  databaseId: 3001,
+                  author: { login: "alice" },
+                  createdAt: "2026-12-03T09:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      ];
+      harness.createIssueBranch(42, "agent-status: pr-ready");
+      const evidence = baselineEvidence();
+      evidence.issues["42"].pr = {
+        number: 7,
+        state: "OPEN",
+        merged: false,
+        reviewDecision: null,
+        headRefName: "issue-42",
+        headSha: "abc123",
+        comments: [],
+      };
+      writeEvidenceFile(evidenceFilePath(harness.sessionsDir), evidence);
+      harness.managerTurns = [
+        {
+          text: "Issue 42: maintainer inline review comment; revision delegated.",
+        },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.strictEqual(
+        managerRequests.length,
+        1,
+        "a new maintainer inline review comment must fire exactly one manager cycle"
+      );
+
+      await agent.testPollOnce();
+      assert.strictEqual(
+        (await harness.managerRequests()).length,
+        1,
+        "the following idle poll must skip"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("runs the wake-up signal loop end to end", async () => {
     const harness = new TestHarness();
     await harness.start();

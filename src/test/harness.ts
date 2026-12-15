@@ -38,6 +38,9 @@ export interface FakePullRequest {
   headRefName: string;
   headRefOid: string;
   comments: FakePullRequestComment[];
+  // Inline review comments grouped into threads, mirroring the GraphQL
+  // reviewThreads shape the evidence parser expects.
+  reviewThreads?: Array<{ comments: FakePullRequestComment[] }>;
 }
 
 export interface FakeGithub {

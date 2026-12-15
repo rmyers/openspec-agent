@@ -27,6 +27,8 @@ describe("buildEvidenceQuery", () => {
     assert.match(query, /headRefName/);
     assert.match(query, /labels\(first: 20\)/);
     assert.match(query, /comments\(last: 50\)/);
+    assert.match(query, /reviewThreads\(last: 50\)/);
+    assert.match(query, /comments\(last: 20\)/);
     assert.match(query, /refs\(refPrefix: "refs\/heads\/issue-"/);
     assert.match(query, /states: \[OPEN, MERGED\]/);
   });
@@ -95,6 +97,21 @@ describe("parseEvidenceResponse", () => {
                 },
               ],
             },
+            reviewThreads: {
+              nodes: [
+                {
+                  comments: {
+                    nodes: [
+                      {
+                        databaseId: 3001,
+                        author: { login: "alice" },
+                        createdAt: "2026-12-03T09:00:00Z",
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
           },
         ],
         refs: [{ name: "refs/heads/issue-42", target: { oid: "def456" } }],
@@ -111,6 +128,9 @@ describe("parseEvidenceResponse", () => {
     assert.deepStrictEqual(issue.prComments, [
       { id: 2001, author: "alice", createdAt: "2026-12-03T08:00:00Z" },
     ]);
+    assert.deepStrictEqual(issue.prReviewComments, [
+      { id: 3001, author: "alice", createdAt: "2026-12-03T09:00:00Z" },
+    ]);
     assert.deepStrictEqual(issue.branch, {
       localSha: null,
       remoteSha: "def456",
@@ -125,6 +145,9 @@ describe("parseEvidenceResponse", () => {
       headSha: "abc123",
       comments: [
         { id: 2001, author: "alice", createdAt: "2026-12-03T08:00:00Z" },
+      ],
+      reviewComments: [
+        { id: 3001, author: "alice", createdAt: "2026-12-03T09:00:00Z" },
       ],
     });
   });
@@ -438,6 +461,7 @@ function gateEvidence(overrides: {
   labels?: string[];
   comments?: EvidenceComment[];
   prComments?: EvidenceComment[];
+  prReviewComments?: EvidenceComment[];
   branch?: Partial<EvidenceBranch>;
   pr?: EvidencePR | null;
 } = {}): Evidence {
@@ -448,6 +472,7 @@ function gateEvidence(overrides: {
         labels: overrides.labels ?? ["agent"],
         comments: overrides.comments ?? [],
         prComments: overrides.prComments ?? [],
+        prReviewComments: overrides.prReviewComments ?? [],
         branch: {
           localSha: null,
           remoteSha: null,
@@ -568,6 +593,43 @@ describe("evaluateGate", () => {
     const fresh = gateEvidence({
       pr: gatePR({ comments: [issueComment(2001, "openspec-bot")] }),
       prComments: [issueComment(2001, "openspec-bot")],
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("fires on a new maintainer inline review comment", () => {
+    const previous = gateEvidence({ pr: gatePR() });
+    const fresh = gateEvidence({
+      pr: gatePR({ reviewComments: [issueComment(3001, "alice")] }),
+      prReviewComments: [issueComment(3001, "alice")],
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(
+      decision.reasons.join("; "),
+      /maintainer review comment 3001 on the PR/
+    );
+  });
+
+  it("does not fire on a new agent inline review comment", () => {
+    const previous = gateEvidence({ pr: gatePR() });
+    const fresh = gateEvidence({
+      pr: gatePR({ reviewComments: [issueComment(3001, "openspec-bot")] }),
+      prReviewComments: [issueComment(3001, "openspec-bot")],
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("does not fire when an inline review comment is unchanged", () => {
+    const previous = gateEvidence({
+      pr: gatePR(),
+      prReviewComments: [issueComment(3001, "alice")],
+    });
+    const fresh = gateEvidence({
+      pr: gatePR(),
+      prReviewComments: [issueComment(3001, "alice")],
     });
     const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
     assert.strictEqual(decision.fire, false);

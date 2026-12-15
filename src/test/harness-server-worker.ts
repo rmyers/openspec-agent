@@ -37,6 +37,9 @@ export interface FakePullRequest {
   headRefName: string;
   headRefOid: string;
   comments: FakePullRequestComment[];
+  // Inline review comments grouped into threads, mirroring the GraphQL
+  // reviewThreads shape the evidence parser expects.
+  reviewThreads?: Array<{ comments: FakePullRequestComment[] }>;
 }
 
 export interface FakeGithub {
@@ -262,9 +265,9 @@ function handleLlm(res: ServerResponse, body: string): void {
 }
 
 // buildGraphQlEvidence serves the evidence fixture derived from harness state:
-// REST-style issue and comment fixtures are reshaped into the GraphQL node
-// shape the agent's evidence parser expects, and PR fixtures (with review
-// decisions) are served as-is.
+// REST-style issue and comment fixtures and PR fixtures (conversation comments
+// plus inline review threads) are reshaped into the GraphQL node/connection
+// shape the agent's evidence parser expects.
 function buildGraphQlEvidence(): unknown {
   const issues = (state.github.issues as Array<Record<string, unknown>>).map(
     (issue) => {
@@ -285,11 +288,20 @@ function buildGraphQlEvidence(): unknown {
       };
     }
   );
+  const pullRequests = (state.github.pullRequests ?? []).map((pr) => ({
+    ...pr,
+    comments: { nodes: pr.comments ?? [] },
+    reviewThreads: {
+      nodes: (pr.reviewThreads ?? []).map((thread) => ({
+        comments: { nodes: thread.comments ?? [] },
+      })),
+    },
+  }));
   return {
     data: {
       repository: {
         issues: { nodes: issues },
-        pullRequests: { nodes: state.github.pullRequests ?? [] },
+        pullRequests: { nodes: pullRequests },
         refs: { nodes: [] },
       },
     },

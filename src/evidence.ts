@@ -22,6 +22,9 @@ export interface EvidencePR {
   headRefName: string;
   headSha: string;
   comments: EvidenceComment[];
+  // Inline PR review comments (line-anchored, from review threads). Optional
+  // because evidence files persisted before this field exist without it.
+  reviewComments?: EvidenceComment[];
 }
 
 export interface EvidenceBranch {
@@ -34,6 +37,9 @@ export interface EvidenceIssue {
   labels: string[];
   comments: EvidenceComment[];
   prComments: EvidenceComment[];
+  // Inline PR review comments copied from the matched PR. Optional for the
+  // same reason as EvidencePR.reviewComments.
+  prReviewComments?: EvidenceComment[];
   branch: EvidenceBranch;
   pr: EvidencePR | null;
 }
@@ -61,6 +67,10 @@ interface GraphQlIssueNode {
   comments?: { nodes?: GraphQlCommentNode[] } | null;
 }
 
+interface GraphQlReviewThreadNode {
+  comments?: { nodes?: GraphQlCommentNode[] } | null;
+}
+
 interface GraphQlPrNode {
   number?: number;
   state?: string;
@@ -69,6 +79,7 @@ interface GraphQlPrNode {
   headRefName?: string;
   headRefOid?: string;
   comments?: { nodes?: GraphQlCommentNode[] } | null;
+  reviewThreads?: { nodes?: GraphQlReviewThreadNode[] } | null;
 }
 
 interface GraphQlRefNode {
@@ -84,9 +95,18 @@ interface GraphQlRepository {
 
 // buildEvidenceQuery returns the field-selected GraphQL query for one poll's
 // evidence: open issues with label names and comment ids/authors/timestamps,
-// open and merged pull requests with review decisions and PR comments, and
-// issue-branch refs with their shas. No bodies are requested anywhere. Kept
-// pure so it can be unit-tested without GitHub.
+// open and merged pull requests with review decisions, PR conversation
+// comments, inline PR review comments (review threads), and issue-branch refs
+// with their shas. No bodies are requested anywhere.
+//
+// Connection limits must keep GitHub's worst-case node budget in mind: the
+// API rejects any query whose theoretical maximum node count exceeds 500,000
+// (MAX_NODE_LIMIT_EXCEEDED), computed as the product of nested connection
+// caps. The review-thread caps dominate: 100 PRs x 50 threads x 20 comments
+// = 100,000 nodes, leaving the whole query near 117,300. reviewThreads uses
+// `last` so the most recently created threads are always in view — a new
+// thread carries new inline comments the gate must see. Kept pure so it can
+// be unit-tested without GitHub.
 export function buildEvidenceQuery(): string {
   return `query EvidenceQuery($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -126,6 +146,19 @@ export function buildEvidenceQuery(): string {
             createdAt
           }
         }
+        reviewThreads(last: 50) {
+          nodes {
+            comments(last: 20) {
+              nodes {
+                databaseId
+                author {
+                  login
+                }
+                createdAt
+              }
+            }
+          }
+        }
       }
     }
     refs(refPrefix: "refs/heads/issue-", first: 100) {
@@ -163,6 +196,17 @@ function parseComments(
     .filter((comment): comment is EvidenceComment => comment !== null);
 }
 
+// parseReviewComments flattens the inline comments of every review thread into
+// one list. Thread grouping is irrelevant to the gate, which only compares
+// comment ids; keeping them flat avoids a nested structure in the evidence.
+function parseReviewComments(
+  threads: GraphQlReviewThreadNode[] | undefined
+): EvidenceComment[] {
+  return (threads ?? []).flatMap((thread) =>
+    parseComments(thread.comments?.nodes)
+  );
+}
+
 // parseEvidenceResponse turns a GraphQL evidence response into the Evidence
 // structure, keeping only in-scope issues (the `agent` label or a legacy
 // `agent:*` label) and matching each issue to its pull request by head branch
@@ -187,6 +231,7 @@ export function parseEvidenceResponse(response: unknown): Evidence {
       headRefName: node.headRefName,
       headSha: node.headRefOid ?? "",
       comments: parseComments(node.comments?.nodes),
+      reviewComments: parseReviewComments(node.reviewThreads?.nodes),
     });
   }
 
@@ -213,6 +258,7 @@ export function parseEvidenceResponse(response: unknown): Evidence {
       labels,
       comments: parseComments(node.comments?.nodes),
       prComments: pr ? pr.comments : [],
+      prReviewComments: pr ? pr.reviewComments ?? [] : [],
       branch: {
         localSha: null,
         remoteSha: refsByBranch.get(`refs/heads/issue-${node.number}`) ?? null,
@@ -240,8 +286,9 @@ export interface GateDecision {
 // evaluateGate is the deterministic poll gate: it fires the manager cycle
 // only when the evidence diff shows new input — a missing or incompatible
 // previous file, an in-scope issue added or removed, a new maintainer-role
-// comment on the issue or its PR, a review decision change, a tracked PR's
-// state or merged change, or manager wake-up signals in the previous file.
+// comment on the issue, its PR conversation, or its inline PR review comments,
+// a review decision change, a tracked PR's state/merged change or replacement
+// by a different PR, or manager wake-up signals in the previous file.
 // Agent-produced changes (the agent's own comment ids, branch and PR head
 // shas, agent-status advancement) never fire the gate. The gate never
 // interprets signal content, only presence. Kept pure so it can be
@@ -317,6 +364,30 @@ export function evaluateGate(
       ) {
         reasons.push(
           `new maintainer comment ${comment.id} on the PR for issue #${key}`
+        );
+      }
+    }
+
+    // Inline PR review comments are a separate channel from conversation
+    // comments and from reviewDecision: a maintainer COMMENT-type review with
+    // line-anchored feedback changes none of those, so without this check it
+    // would never fire the gate.
+    const prevReviewCommentIds = new Set(
+      (prev.prReviewComments ?? []).map((c) => c.id)
+    );
+    for (const comment of cur.prReviewComments ?? []) {
+      if (prevReviewCommentIds.has(comment.id)) {
+        continue;
+      }
+      if (
+        classifyCommentRole(
+          comment.author,
+          identity.maintainers,
+          identity.agentLogin
+        ) === "maintainer"
+      ) {
+        reasons.push(
+          `new maintainer review comment ${comment.id} on the PR for issue #${key}`
         );
       }
     }

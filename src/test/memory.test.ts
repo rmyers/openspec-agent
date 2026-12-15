@@ -66,6 +66,7 @@ describe("seedMemoryFile", () => {
 
     assert.match(content, /last-processed-issue-comment/);
     assert.match(content, /last-processed-pr-comment/);
+    assert.match(content, /last-processed-pr-review-comment/);
     assert.match(content, /last-review-decision/);
     assert.doesNotMatch(content, /last-processed-comment:/);
   });
