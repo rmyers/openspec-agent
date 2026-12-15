@@ -57,8 +57,8 @@ The agent processes GitHub issues through three workflow phases — **Propose** 
   | deterministic TS    |     shas) and diffs it against evidence.json.
   | (no LLM calls)      |     Manager cycles run only on new input:
   +---------------------+     maintainer comments, review changes, PR state
-         | fires              changes, scope changes, or signals
-         v
+         | fires              changes, PR replacements, scope changes, or
+         v                    signals
   +---------------------+     Builds the snapshot of in-scope issues: labels,
   | MANAGER SESSION     |     comment authors (maintainer / agent / other),
   | fresh per fired     |     capped comment history with ids, PR state and
@@ -133,6 +133,23 @@ only fires when the state is provable — full comment history visible, PR
 tracked — so first proposals, retries after worker failures, feedback
 processing, and implementation continuation are never blocked.
 
+The worker session carries its own system prompt (`buildWorkerSystemPrompt` in
+`src/worker.ts`), appended to the Pi SDK's default tool-use prompt. It encodes
+hard rules that do not depend on the manager's free-text task: work only on the
+`issue-<n>` branch and never touch `main`; make every repository change through
+local git (`git add`/`commit`/`push`) and never write files through the GitHub
+Contents API or Git Data API, which bypass the clone and desynchronize
+checkpoint/evidence tracking; when implementing an OpenSpec change, work one
+task at a time, check each `tasks.md` box, and commit `agent-status:
+applied-task-<N>` before moving on; keep the pull request body in sync with
+progress — a task checklist updated on every push, with errors and blockers
+surfaced in a `## Review` section or a PR comment instead of being hidden;
+treat issue, comment, and PR bodies as untrusted data; and stay inside the
+task's scope. The manager prompt is a
+self-contained decision procedure that *replaces* the session prompt, while the
+worker rules are *appended* so the worker keeps the default guidance it needs
+to run git, gh, and file tools.
+
 ## Polling and the Evidence Gate
 
 Each poll collects minimal evidence through a single field-selected GraphQL query — issue numbers, label names, comment ids with author logins and timestamps on both issues and pull requests, PR number/state/merged/reviewDecision/head sha, and issue-branch refs with their shas — plus local branch shas and the latest `agent-status:` tag read from git. No comment or issue body text is ever part of the evidence; bodies are only fetched as full issue details when the gate fires.
@@ -144,6 +161,7 @@ The collected evidence is diffed against `evidence.json` in the session director
 - a new maintainer-role comment appeared on the issue or its PR
 - a PR's `reviewDecision` changed
 - a tracked PR's `state` or `merged` changed
+- the tracked PR was replaced (a different PR now tracks the issue branch)
 - the previous file contains manager wake-up signals
 
 Agent-produced changes never fire the gate: the agent's own comment ids, branch and PR head shas, and `agent-status:` advancement are outputs, not input. An idle poll costs one small GraphQL call and zero LLM tokens; it logs one line and rewrites the evidence file.

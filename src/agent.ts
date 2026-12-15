@@ -36,6 +36,10 @@ import {
   type Evidence,
   type LocalBranchEvidence,
 } from "./evidence.js";
+import {
+  buildWorkerSystemPrompt,
+  createWorkerSystemPromptExtension,
+} from "./worker.js";
 
 export interface Issue {
   number: number;
@@ -253,7 +257,7 @@ export class Agent {
   // manager-written wake-up signals persist until the next poll's rewrite.
   private async pollOnce(): Promise<void> {
     const agentLogin = await this.resolveAgentLogin();
-    const fresh = this.collectEvidence();
+    const { evidence: fresh, branches } = this.collectEvidence();
     const evidencePath = evidenceFilePath(this.config.sessionsDir);
     const previous = readEvidenceFile(evidencePath);
     const decision = evaluateGate(previous, fresh, {
@@ -277,7 +281,14 @@ export class Agent {
     const branchStates: Record<number, BranchState> = {};
     for (const issue of issues) {
       if (isInScopeIssue(issue.labels)) {
-        branchStates[issue.number] = this.readBranchState(issue.number);
+        const local = branches[issue.number];
+        branchStates[issue.number] = local
+          ? {
+              exists: local.exists,
+              lastStatus: local.lastStatus,
+              taskNumber: local.taskNumber,
+            }
+          : this.readBranchState(issue.number);
       }
     }
     const snapshot = buildSnapshot({
@@ -295,7 +306,12 @@ export class Agent {
 
   // collectEvidence fetches the minimal GraphQL evidence for one poll and
   // merges in the local git branch evidence (shas and agent-status tags).
-  private collectEvidence(): Evidence {
+  // It also returns the per-issue branch records so callers can build branch
+  // states without re-reading git for the same branches.
+  private collectEvidence(): {
+    evidence: Evidence;
+    branches: Record<number, LocalBranchEvidence>;
+  } {
     const response = JSON.parse(
       this.ghApi("/graphql", {
         method: "POST",
@@ -317,7 +333,7 @@ export class Agent {
         issueNumber
       );
     }
-    return mergeBranchEvidence(evidence, branches);
+    return { evidence: mergeBranchEvidence(evidence, branches), branches };
   }
 
   // readBranchState reports whether an issue branch exists and its latest
@@ -407,8 +423,8 @@ export class Agent {
   }
 
   // createWorkerSession builds the per-issue worker session the manager
-  // delegates to: main model, persistent session directory, and issue
-  // attribution on provider requests.
+  // delegates to: main model, persistent session directory, issue attribution
+  // on provider requests, and the worker system prompt carrying the hard rules.
   private async createWorkerSession(issueNumber: number): Promise<WorkerSession> {
     const sessionDir = join(this.config.sessionsDir, String(issueNumber));
     if (!existsSync(sessionDir)) {
@@ -416,8 +432,7 @@ export class Agent {
     }
     const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
     const { runtime, model } = await this.createModelRuntime();
-    const resourceLoader =
-      await this.createIssueAttributionResourceLoader(issueNumber);
+    const resourceLoader = await this.createWorkerResourceLoader(issueNumber);
     const { session } = await createAgentSession({
       cwd: this.config.repoPath,
       sessionManager,
@@ -514,15 +529,27 @@ export class Agent {
     return createAttributionExtensionFactory(issueNumber);
   }
 
-  // Creates a resource loader carrying the issue-attribution extension so the
-  // proxy can attribute this session's requests to the issue.
-  private async createIssueAttributionResourceLoader(
+  // createWorkerResourceLoader builds the worker session's resource loader:
+  // the issue-attribution extension (so the proxy can attribute requests to
+  // the issue) plus the worker system-prompt extension (so the worker always
+  // carries the branch, local-git-only, one-task-at-a-time, and trust rules
+  // regardless of what the manager's task prompt says).
+  private async createWorkerResourceLoader(
     issueNumber: number
   ): Promise<DefaultResourceLoader> {
+    const workerRules = buildWorkerSystemPrompt({
+      issueNumber,
+      githubOwner: this.config.githubOwner,
+      githubRepo: this.config.githubRepo,
+      proxyUrl: this.config.proxyUrl,
+    });
     const loader = new DefaultResourceLoader({
       cwd: this.config.repoPath,
       agentDir: getAgentDir(),
-      extensionFactories: [this.createIssueAttributionExtension(issueNumber)],
+      extensionFactories: [
+        this.createIssueAttributionExtension(issueNumber),
+        createWorkerSystemPromptExtension(workerRules),
+      ],
     });
     await loader.reload();
     return loader;
