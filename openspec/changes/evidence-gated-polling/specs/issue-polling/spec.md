@@ -20,6 +20,6 @@ The agent SHALL poll the configured GitHub repository at regular intervals, coll
 - **THEN** a manager cycle runs; archive is triggered by maintainer PR approval, not by the label
 
 #### Scenario: Idle poll fetches evidence only
-- **GIVEN** no new maintainer comments, review decision changes, pull request state changes, issue additions or removals, or manager signals exist since the previous poll
+- **GIVEN** no new maintainer comments, review decision changes, pull request state changes, PR replacements, issue additions or removals, or manager signals exist since the previous poll
 - **WHEN** the agent polls
 - **THEN** it starts no manager session and fetches no full issue details

@@ -62,6 +62,7 @@ One GraphQL query per poll: `repository.issues(first: 100, states: OPEN)` with `
 - a new maintainer-role comment id appeared on the issue or its PR,
 - `reviewDecision` changed (to APPROVED, CHANGES_REQUESTED, or away from them),
 - a tracked PR's `state` or `merged` changed,
+- the tracked PR was replaced (a different PR number now tracks the issue branch),
 - the previous file contains manager signal keys.
 
 It does NOT fire on agent-produced changes: the agent's own comment ids, branch/PR head shas, `agent-status:` advancement. There is no label-set-change trigger: phase no longer lives in labels, and issue add/remove covers opt-in/opt-out. The "dumb" property is preserved where it matters: the system never interprets signal content, only presence.

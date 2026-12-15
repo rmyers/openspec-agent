@@ -32,10 +32,10 @@ The agent SHALL persist collected evidence to an evidence file in the session di
 - **THEN** a manager cycle runs so state can be reconstructed from scratch
 
 ### Requirement: Gate manager cycles on the evidence diff
-The agent SHALL run a manager cycle only when the evidence diff shows new input: a new maintainer comment on an issue or PR, a review decision change, a PR state or merged change, an in-scope issue added or removed, or manager signals. Otherwise it SHALL skip the cycle, log one line, and make no LLM calls. Agent-produced changes SHALL NOT fire the gate.
+The agent SHALL run a manager cycle only when the evidence diff shows new input: a new maintainer comment on an issue or PR, a review decision change, a PR state or merged change, a tracked PR replacement, an in-scope issue added or removed, or manager signals. Otherwise it SHALL skip the cycle, log one line, and make no LLM calls. Agent-produced changes SHALL NOT fire the gate.
 
 #### Scenario: Idle poll skips the manager
-- **GIVEN** no maintainer comments, review decision changes, pull request state changes, issue additions or removals, or signals since the previous poll
+- **GIVEN** no maintainer comments, review decision changes, pull request state changes, PR replacements, issue additions or removals, or signals since the previous poll
 - **WHEN** the agent polls
 - **THEN** no manager session starts and the poll logs that it was skipped
 
@@ -51,6 +51,11 @@ The agent SHALL run a manager cycle only when the evidence diff shows new input:
 
 #### Scenario: PR state change fires the manager
 - **GIVEN** a tracked pull request changed state or merged since the previous poll
+- **WHEN** the agent polls
+- **THEN** a manager cycle runs
+
+#### Scenario: PR replacement fires the manager
+- **GIVEN** the pull request tracked for an issue was closed and a different pull request now tracks the same issue branch, with otherwise identical state
 - **WHEN** the agent polls
 - **THEN** a manager cycle runs
 

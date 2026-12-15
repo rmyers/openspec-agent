@@ -322,6 +322,11 @@ export function evaluateGate(
     }
 
     if (prev.pr && cur.pr) {
+      if (prev.pr.number !== cur.pr.number) {
+        reasons.push(
+          `PR for issue #${key} replaced: #${prev.pr.number} -> #${cur.pr.number}`
+        );
+      }
       const prevDecision = prev.pr.reviewDecision ?? null;
       const curDecision = cur.pr.reviewDecision ?? null;
       if (prevDecision !== curDecision) {

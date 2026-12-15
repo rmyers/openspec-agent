@@ -611,6 +611,17 @@ describe("evaluateGate", () => {
     assert.match(decision.reasons.join("; "), /left tracking/);
   });
 
+  it("fires when the tracked PR is replaced by a different PR", () => {
+    const previous = gateEvidence({ pr: gatePR({ number: 7 }) });
+    const fresh = gateEvidence({ pr: gatePR({ number: 8 }) });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(
+      decision.reasons.join("; "),
+      /PR for issue #42 replaced: #7 -> #8/
+    );
+  });
+
   it("does not fire when a PR first appears (agent-created draft)", () => {
     const previous = gateEvidence({ pr: null });
     const fresh = gateEvidence({ pr: gatePR() });
