@@ -8,4 +8,4 @@
 ## 2. Documentation and Verification
 
 - [x] 2.1 Update the "CI Integration" section of `docs/architecture.md` to describe the always-on gate (runs on all PRs, fails while any change is active, note about expected failure until approval and archive)
-- [ ] 2.2 Run `npm run lint`, `npm run typecheck`, and `npm test` to confirm no regressions; commit each completed task on branch `issue-6` and push
+- [x] 2.2 Run `npm run lint`, `npm run typecheck`, and `npm test` to confirm no regressions; commit each completed task on branch `issue-6` and push
