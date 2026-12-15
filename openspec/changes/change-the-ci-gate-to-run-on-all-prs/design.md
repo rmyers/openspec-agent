@@ -26,3 +26,7 @@ The `check-archived` job in `.github/workflows/ci.yml` is triggered for all pull
 
 - PRs unrelated to OpenSpec work (e.g., docs-only) also fail while any change is active. This is intentional per issue #6: the gate is a blanket "no unarchived changes" rule. The note explains the expected failure, and the check passes once the change is archived.
 - The gate relies on the `openspec/changes/` directory listing; changes that exist only on other branches are not detected — same as current behavior.
+
+## Review follow-up (issue #6, PR #7)
+
+Per maintainer review feedback, the gate now only runs on pull requests marked "ready for review" (non-draft): `check-archived` is gated with `github.event.pull_request.draft == false`, and the `test` job uses the same non-draft condition for pull_request events (pushes to `main` still always run). "All pull requests" therefore means all non-draft PRs, regardless of the `agent:archive` label.

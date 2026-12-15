@@ -8,17 +8,17 @@ on:
 
 jobs:
   check-archived:
-    name: Check if spec is archived (this test will fail until the PR is approved and the change is archived)
+    name: Check if spec is archived (this test will fail until the PR is ready for review, approved, and the change is archived)
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
 
       - name: Check if spec is archived
         run: |
-          # Archive gate: runs on every pull request, regardless of labels.
-          # Fails while any active change exists in openspec/changes/
-          # (excluding archive/ and .gitkeep).
+          # Archive gate: runs on every non-draft (ready for review) pull
+          # request, regardless of labels. Fails while any active change
+          # exists in openspec/changes/ (excluding archive/ and .gitkeep).
 
           # Check if openspec/changes has any active changes
           if [ -d "openspec/changes" ] && [ "$(ls -A openspec/changes 2>/dev/null | grep -v archive | grep -v .gitkeep)" ]; then
@@ -35,6 +35,7 @@ jobs:
   test:
     name: Run tests
     runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
 
