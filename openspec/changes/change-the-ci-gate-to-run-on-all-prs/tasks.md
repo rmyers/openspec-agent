@@ -3,7 +3,7 @@
 ## 1. Implementation
 
 - [x] 1.1 Update the `check-archived` job in `.github/workflows/ci.yml`: add `if: github.event_name == 'pull_request'` to the job, remove the `agent:archive` label condition, and fail whenever active changes exist in `openspec/changes/` (excluding `archive/` and `.gitkeep`); verify the YAML parses and the shell block passes `bash -n`
-- [ ] 1.2 Add the expected-failure note to the job name and failure output ("this test will fail until the PR is approved and the change is archived"); verify by reviewing the workflow diff
+- [x] 1.2 Add the expected-failure note to the job name and failure output ("this test will fail until the PR is approved and the change is archived"); verify by reviewing the workflow diff
 
 ## 2. Documentation and Verification
 
