@@ -223,10 +223,11 @@ The agent is designed to be resume-safe at every step:
 
 ## CI Integration
 
-A CI check ensures specs are archived before PR merge:
-- If a PR would merge while its OpenSpec change is not archived, CI fails
-- This prevents out-of-order merges
+The CI gate runs on every pull request to `main` (the `check-archived` job in `.github/workflows/ci.yml`) and is always on — it no longer depends on the `agent:archive` label:
+- The job fails whenever any active change exists in `openspec/changes/` (excluding `archive/` and `.gitkeep`)
+- This prevents out-of-order merges: a change must be archived before its PR can pass
 - The check enforces the workflow order
+- Note: this test will fail until the PR is approved and the change is archived; this expected failure is intentional and is resolved by archiving the change
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
 
