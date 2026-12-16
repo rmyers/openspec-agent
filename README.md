@@ -22,6 +22,16 @@ The OpenSpec Agent automates the workflow of proposing, implementing, and archiv
   - Single static binary (~10MB), no runtime dependencies
 - **State Tracking**: Uses git commit messages with `agent-status:` tags for resume safety
 
+## Documentation
+
+- [Usage Guide](docs/usage.md) - Setup, configuration, GitHub access, and troubleshooting
+- [Architecture](docs/architecture.md) - Detailed system architecture and design decisions
+- [Specifications](openspec/specs/README.md) - System capabilities and requirements index
+- [AGENTS.md](AGENTS.md) - Project instructions and conventions
+- [CHANGELOG.md](CHANGELOG.md) - Changelog
+
+Serve documentation locally with `npm run docs`.
+
 ## Setup
 
 ### Prerequisites
@@ -131,15 +141,6 @@ Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 - Session state persists across agent restarts
 - Sessions are deleted when the PR is merged or closed
 - The `.pi/sessions/` directory is in `.gitignore`
-
-## Documentation
-
-- [Usage Guide](docs/usage.md) - Setup, configuration, GitHub access, and troubleshooting
-- [Architecture](docs/architecture.md) - Detailed system architecture and design decisions
-- [Specifications](openspec/specs/README.md) - System capabilities and requirements index
-- [AGENTS.md](AGENTS.md) - Project instructions and conventions
-
-Serve documentation locally with `npm run docs`.
 
 ## License
 

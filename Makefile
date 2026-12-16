@@ -48,7 +48,7 @@ dev: ## Run TypeScript in watch mode
 
 .PHONY: docs
 docs: ## Serve documentation locally with docsify
-	npm run docs -- --port 3000
+	npm run docs -- -P 3000
 
 .PHONY: proxy-build
 proxy-build: ## Build Go proxy binary

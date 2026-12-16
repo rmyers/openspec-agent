@@ -26,3 +26,4 @@ Agent that polls a configured git repo for labeled issues and executes OpenSpec 
 - Commit message style: conventional commits
 - One task at a time in a queue; resume-safe commits
 - Proposals should update `docs/` with architecture changes
+- Update the CHANGELOG.md with each change
