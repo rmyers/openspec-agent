@@ -3,10 +3,10 @@
 ## ADDED Requirements
 
 ### Requirement: Commits are SSH-signed through the signing proxy
-The agent SHALL create every commit — proposal artifacts, `agent-status:` checkpoints, and implementation — signed with an SSH key held only by the proxy container. The agent container's git SHALL be configured with `gpg.format=ssh` and a signing program (`git-sign-proxy`) that delegates signing to the proxy over a Unix socket.
+The agent SHALL create every commit — proposal artifacts and implementation — signed with an SSH key held only by the proxy container. The agent container's git SHALL be configured with `gpg.format=ssh` and a signing program (`git-sign-proxy`) that delegates signing to the proxy over a Unix socket.
 
 #### Scenario: Commit is signed
-- **WHEN** the agent commits proposal artifacts, an `agent-status:` checkpoint, or implementation work
+- **WHEN** the agent commits proposal artifacts or implementation work
 - **THEN** the commit object carries an armored SSH signature produced by the proxy and GitHub reports the commit as verified
 
 #### Scenario: Signing is fail-closed

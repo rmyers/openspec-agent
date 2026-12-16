@@ -8,7 +8,7 @@ This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The 
 
 ### Added
 
-- **Draft PR first workflow** — propose ends with a draft PR carrying the OpenSpec artifacts; proposal feedback and apply intent happen on the PR — [change](openspec/changes/draft-pr-first/proposal.md)
+- **Draft PR first workflow** — propose ends with a draft PR carrying the OpenSpec artifacts; workflow state derives from PR state (draft/ready, reviews, CI) instead of `agent-status:` commits; approvals drive transitions — apply on draft approval, ready-for-review on completed tasks, sync & archive on ready approval — and the human merges — [change](openspec/changes/draft-pr-first/proposal.md)
 - **SSH-signed commits** — every agent commit is signed by a key held only in the proxy container (compose secret); the `git-sign-proxy` client forwards `{namespace, payload}` over a Unix socket to the proxy, which returns the armored signature — [change](openspec/changes/draft-pr-first/proposal.md)
 
 ## [2026.12.17]

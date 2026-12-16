@@ -9,9 +9,9 @@ The agent SHALL open a draft pull request from branch `issue-<number>` when the 
 - **WHEN** the proposal artifacts are committed and pushed for issue #42 and no PR exists for branch `issue-42`
 - **THEN** the agent opens a draft PR from `issue-42` to the base branch with a title referencing issue #42 and a body containing the proposal summary, the task checklist, and "Resolves #42"
 
-#### Scenario: PR state committed
+#### Scenario: No checkpoint commit
 - **WHEN** the draft PR is created
-- **THEN** the agent commits with message including `agent-status: pr-created` and pushes
+- **THEN** the agent makes no `agent-status:` checkpoint commit — the open draft PR and its pushed artifacts are the state record
 
 #### Scenario: Revisions update the same PR
 - **GIVEN** a draft PR exists for issue #42

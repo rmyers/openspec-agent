@@ -1,27 +1,32 @@
 # Tasks
 
-## 1. Manager prompt — propose-phase PR workflow
+## 1. PR-state phase derivation — remove agent-status checkpoints
 
-- [ ] Update `buildManagerSystemPrompt` in `src/manager.ts`: intent categories (apply intent on PR comment/approval; PR revision feedback during propose), playbook (propose ends with draft PR + summary comment; apply starts on the existing PR), PR interaction rules, phase derivation (`pr-created` during propose = awaiting apply intent)
-- [ ] Extend the delegation guard: proposal posted + draft PR open + no unprocessed maintainer input → refuse
-- [ ] Update `src/test/manager.test.ts` prompt and guard assertions
+- [ ] `src/manager.ts`: derive the workflow phase from PR state (`isDraft`, `reviewDecision`, CI check status, merged) + `tasks.md` checkboxes + memory; remove all `agent-status:` checkpoint-commit instructions from the playbook and prompt; add the ready-marking step (`gh pr ready` when all tasks are checked) and sync & archive delegation on approval at the ready stage
+- [ ] `src/worker.ts`: drop the `agent-status: applied-task-<N>` commit rule (keep the tasks.md checkbox and PR-body sync rules)
+- [ ] Update `src/test/manager.test.ts` and `src/test/worker.test.ts` prompt/guard assertions
 
 ## 2. Draft PR creation and issue summary comment
 
-- [ ] Playbook step: after `agent-status: proposed`, open the draft PR via `gh api` (title references the issue; body = proposal summary + task checklist + "Resolves #<n>"), checkpoint `agent-status: pr-created`, push
+- [ ] Playbook step: after the proposal artifacts are committed and pushed, open the draft PR via `gh api` (title references the issue; body = proposal summary + task checklist + "Resolves #<n>"); no checkpoint commit — the open PR is the state record
 - [ ] Issue comment becomes summary + PR link + "feedback belongs on the PR" reminder
 - [ ] Update tests
 
-## 3. Apply stage on the existing PR
+## 3. Approval lifecycle — apply, ready, archive
 
-- [ ] Playbook: apply intent (PR comment or `APPROVED` review at proposal stage) → run `/openspec-apply-change` on the existing branch/PR; open a PR only if missing (legacy issues); never open a second PR
-- [ ] Distinguish `APPROVED` at proposal stage (→ apply) vs `pr-ready` (→ archive)
+- [ ] Unprocessed `APPROVED` review on a proposal-stage draft (or apply-intent comment) → delegate apply on the existing branch/PR; implementation pushes clear the approval (repo requires review after changes)
+- [ ] All `tasks.md` boxes checked → manager marks the PR ready for review; CI runs
+- [ ] Failing checks on a ready PR → delegate fixes to the same branch/PR; comments/`CHANGES_REQUESTED` → delegate revisions
+- [ ] Unprocessed `APPROVED` on a ready PR → delegate sync & archive (openspec sync + archive); artifacts commit to the branch; never merge
+- [ ] After the archive push: wait — the human re-approves and merges, or requests last-minute changes (agent addresses on the same PR)
+- [ ] Distinguish approval at proposal stage (→ apply) vs ready stage (→ sync & archive)
 - [ ] Update `src/test/manager.test.ts`
 
-## 4. Evidence gate — draft PR is agent output
+## 4. Evidence gate — PR-state fields and CI status
 
-- [ ] Verify `src/evidence.ts`: a draft PR appearing for a tracked branch never fires the gate; PR-replacement logic stays sound
-- [ ] Add/extend `src/test/evidence-gating.test.ts` and harness fixtures
+- [ ] `src/evidence.ts`: add PR `isDraft` and CI check status (statusCheckRollup on the head commit); drop `agent-status:` tag reads
+- [ ] Gate fires on check-status changes; agent-produced transitions (draft→ready, approval dismissal from the agent's own push) never fire
+- [ ] Extend `src/test/evidence-gating.test.ts` and harness fixtures
 
 ## 5. Rejection path
 
@@ -36,12 +41,16 @@
 - [ ] Entrypoint: configure `git config --global gpg.format ssh`, `gpg.ssh.program /usr/local/bin/git-sign-proxy`, and `user.signingKey /run/secrets/git_signing_key.pub`; update the header comment (still no private key in this container)
 - [ ] Compose: top-level `secrets:` — `git_signing_key` (file `./secrets/git_signing_key`, proxy only) and `git_signing_key.pub` (agent, read-only); named volume `sign-sock` mounted at `/run/sign-sock` in both services; add `secrets/` to `.gitignore`; document key generation in README/`.env.example`
 
-## 7. Docs and changelog
+## 7. Repository configuration prerequisite
 
-- [ ] Update `docs/architecture.md` workflow state machine diagram, waiting-state paragraph, and the signing flow (git → `git-sign-proxy` → Unix socket → proxy → key)
+- [ ] Enable require-review-after-changes (approvals dismissed on push) in the target repository's branch protection; document the setting in README/docs
+
+## 8. Docs and changelog
+
+- [ ] Update `docs/architecture.md`: workflow state machine diagram, waiting-state paragraph, state-tracking section (#2), resume safety, evidence-gate fields, and the signing flow
 - [ ] On release: move the draft-pr-first entry in `CHANGELOG.md` from Unreleased to a new CalVer version; bump `package.json`
 
-## 8. Verify
+## 9. Verify
 
 - [ ] `cd proxy && go vet ./... && go test ./...`
 - [ ] `npm run lint && npm run typecheck && npm test`

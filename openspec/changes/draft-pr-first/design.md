@@ -16,7 +16,7 @@ The propose phase ends with a comment on the issue; the OpenSpec change artifact
 - Artifacts reviewable as a diff from day one.
 - Reuse the existing evidence-gate and intent-classification machinery.
 - The issue remains the trigger and tracking unit ("Resolves #<n>").
-- Idempotence and resume safety keep holding (memory.md + `agent-status:` checkpoints).
+- Idempotence and resume safety keep holding (memory.md + PR state + `tasks.md` checkboxes).
 
 ## Options Considered
 
@@ -59,9 +59,9 @@ Option B, with option C's compatibility layer: the PR is the primary surface; is
 
 ### Sub-decisions
 
-1. **Checkpoint sequence**: worker commits artifacts + pushes → manager opens the draft PR → manager commits `agent-status: pr-created` + pushes → manager posts the issue summary comment (links to the PR). The tag set is unchanged; `proposed` still marks "proposal artifacts committed", `pr-created` now happens during propose. Alternative (a new `proposal-pr` tag) rejected: avoids churn in tag parsing, phase derivation, and guards.
-2. **Apply trigger**: both an apply-intent PR comment and an `APPROVED` review on a proposal-stage draft start implementation. Phase derivation distinguishes the archive-triggering approval (`pr-ready`) from the apply-triggering approval (proposal stage).
-3. **Who opens the PR**: the manager, consistent with the playbook split (manager owns gh API interactions and checkpoints; worker runs openspec commands). Alternative: the propose worker opens it as its final step — viable, but the manager already posts comments and checkpoints.
+1. **No checkpoint commits**: worker commits artifacts + pushes → manager opens the draft PR → manager posts the issue summary comment (links to the PR). Workflow state is read from PR state (draft/ready, review decision, CI status), `tasks.md` checkboxes, and memory — the `agent-status:` tags are removed entirely (see the PR-state addendum). Alternative (keeping tags alongside PR state) rejected: two sources of truth drift, and the checkpoint commits are diff noise.
+2. **Apply trigger**: both an apply-intent PR comment and an `APPROVED` review on a proposal-stage draft start implementation. Phase derivation distinguishes the archive-triggering approval (PR marked ready for review) from the apply-triggering approval (proposal-stage draft).
+3. **Who opens the PR**: the manager, consistent with the playbook split (manager owns gh API interactions; worker runs openspec commands). Alternative: the propose worker opens it as its final step — viable, but the manager already posts comments and owns PR transitions.
 4. **PR body**: proposal summary + task checklist + "Resolves #<n>"; extends the existing worker rule that keeps the PR body in sync with `tasks.md`.
 5. **Rejection path**: a maintainer closing the draft PR without merging ends the workflow for that issue — record `phase: waiting` with a closed note; never reopen, never re-delegate; the issue stays open.
 6. **Migration**: no backfill tooling. Legacy in-flight issues (proposal posted, no PR) get a draft PR lazily when apply intent arrives.
@@ -75,18 +75,62 @@ Option B, with option C's compatibility layer: the PR is the primary surface; is
 
 ## Consequences
 
-- **Specs**: workflow-propose gains "Create draft PR after proposal"; its comment and feedback requirements change; workflow-apply's PR-creation requirement is removed in favor of "Implementation starts on the existing draft PR".
+- **Specs**: workflow-propose gains "Create draft PR after proposal"; its comment and feedback requirements change; workflow-apply's PR-creation requirement is removed in favor of "Implementation starts on the existing draft PR". state-tracking, manager-loop, evidence-gating, workflow-archive, and agent-memory gain deltas — see the PR-state addendum.
 - **Manager prompt** (`src/manager.ts`): intent categories, playbook, PR interaction rules, phase derivation, and delegation-guard waiting states change.
 - **Worker prompt** (`src/worker.ts`): unchanged in substance — the PR-body sync rules already exist.
 - **Evidence gate** (`src/evidence.ts`): no schema change; a draft PR appearing is agent-side output and must never fire the gate.
 - **Docs**: `docs/architecture.md` state machine updates; the `CHANGELOG.md` entry moves from Unreleased to a CalVer release.
 - **Signing**: new `signed-commits` capability — see the addendum below; the proxy gains a Unix-socket signing endpoint and the agent image gains a `git-sign-proxy` client.
 
+## Addendum: PR-state phases and approval lifecycle
+
+### Context
+
+Phase derivation reads `agent-status:` checkpoint commits from the branch. Those tags duplicate information GitHub already tracks authoritatively — PR draft/ready state, review decision, CI check status — and the checkpoint commits are diff noise on every branch. The target repository can be configured to require review after changes, so every push clears the approval that authorized the previous transition; approvals become single-use per stage, which gives the workflow clean trigger semantics.
+
+### Decision
+
+Derive workflow state from PR state; remove `agent-status:` checkpoint commits entirely.
+
+**Prerequisite — repository setting**: enable require-review-after-changes in the target repo's branch protection (new commits dismiss approvals). Each approval is consumed by the transition it authorizes.
+
+**Phase derivation** (per issue branch):
+
+| State | Source of truth |
+| --- | --- |
+| No PR | Propose phase, pre-PR (artifacts committed) |
+| Draft PR, no unprocessed maintainer input | Waiting for apply intent |
+| Draft PR + unprocessed `APPROVED` (or apply-intent comment) | Apply starting on the same branch/PR |
+| Draft PR + all `tasks.md` checked | Manager marks PR ready for review |
+| Ready PR + failing checks or change request/comments | Apply loop — address on the same PR |
+| Ready PR + unprocessed `APPROVED` | Sync & archive — artifacts committed to the branch |
+| Archive commits pushed (approval cleared) | Waiting for human merge |
+
+**Rules**:
+
+1. **No checkpoint commits**: workers commit artifacts and tasks as usual; the manager opens the draft PR, marks ready (`gh pr ready`), and delegates sync & archive via `gh`. No `agent-status:` commits anywhere.
+2. **Apply completion**: the worker checks each `tasks.md` box and pushes; the manager verifies all boxes are checked and marks the PR ready — this triggers CI.
+3. **CI failure loop**: failing checks on a ready PR are feedback; the manager delegates fixes to the same branch/PR. Pushes clear any approval; CI re-runs.
+4. **Archive trigger**: an unprocessed `APPROVED` review on a ready PR delegates sync & archive (openspec sync + archive); the artifacts commit to the branch and the push clears the approval.
+5. **Human merge**: after archive, the human re-approves and merges whenever they like, or requests last-minute changes (the agent addresses them on the same PR). The agent never merges.
+6. **Resume safety**: memory.md (fine-grained) + PR state + `tasks.md` checkboxes replace branch tags; reconstruction after memory loss reads PR state, `tasks.md`, and comment history.
+7. **Guards**: waiting states become PR-state-provable — a draft PR with proposal artifacts and no unprocessed maintainer input; a ready PR with green CI and no PR interaction. A ready PR with failing CI is delegable, not a waiting state.
+8. **Evidence**: the gate adds PR draft flag and CI check status, drops tag reads; check-status changes fire the cycle, while agent-produced transitions (draft→ready, approval dismissal from its own push) never do.
+
+### Consequences (addendum)
+
+- **state-tracking**: the `agent-status:` requirements are removed; PR-state derivation and resume requirements replace them.
+- **manager-loop**: guards key off PR state; intent classification gains approval-at-ready → sync & archive and CI-failure handling; the no-merge rule becomes absolute.
+- **evidence-gating**: evidence adds `isDraft` + check status; the gate fires on check-status changes.
+- **workflow-archive**: archive = sync + archive commits on the branch; no merge; human merges after re-approval.
+- **agent-memory**: reconstruction sources updated.
+- **Docs**: `docs/architecture.md` state machine, state-tracking, resume-safety, and evidence-gate sections rewritten.
+
 ## Addendum: SSH-signed commits via the proxy
 
 ### Context
 
-Every commit the agent creates (proposal artifacts, `agent-status:` checkpoints, implementation) is currently unsigned. The `deployment` spec already forbids SSH keys and credentials in the agent container, so the signing key cannot live there; the existing isolation pattern (proxy injects credentials, agent never sees them) extends naturally to signing.
+Every commit the agent creates (proposal artifacts, implementation) is currently unsigned. The `deployment` spec already forbids SSH keys and credentials in the agent container, so the signing key cannot live there; the existing isolation pattern (proxy injects credentials, agent never sees them) extends naturally to signing.
 
 ### Options
 

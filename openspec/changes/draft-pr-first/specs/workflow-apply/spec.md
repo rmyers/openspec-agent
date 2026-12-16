@@ -10,14 +10,14 @@ The agent SHALL begin the apply stage on the draft pull request created during t
 - **THEN** the agent runs `/openspec-apply-change issue-42` on the existing branch and updates the existing PR
 
 #### Scenario: Approval on a proposal-stage draft is apply intent
-- **GIVEN** the draft PR for issue #42 is at the proposal stage (checkpoint `proposed` or `pr-created`, no tasks applied)
+- **GIVEN** the draft PR for issue #42 is at the proposal stage (no tasks checked in `tasks.md`)
 - **WHEN** a maintainer submits an `APPROVED` review that has not yet been processed
 - **THEN** the agent treats it as apply intent and starts implementation on the same PR
 
-#### Scenario: Approval on a ready PR archives
-- **GIVEN** the PR for issue #42 is marked ready (checkpoint `pr-ready`)
+#### Scenario: Approval on a ready PR triggers sync and archive
+- **GIVEN** the PR for issue #42 is marked ready for review
 - **WHEN** a maintainer submits an `APPROVED` review that has not yet been processed
-- **THEN** the agent proceeds to the archive stage (existing behavior, unchanged)
+- **THEN** the agent delegates sync and archive, committing the archived artifacts to the branch — it never merges; the human re-approves and merges
 
 #### Scenario: Legacy issue without a PR
 - **GIVEN** issue #42 has a posted proposal and no pull request
@@ -34,10 +34,31 @@ The agent SHALL begin the apply stage on the draft pull request created during t
 - **WHEN** the apply stage runs
 - **THEN** the agent commits implementation to the existing branch and never opens another pull request
 
+### Requirement: Mark the PR ready for review when tasks complete
+The agent SHALL mark the pull request ready for review when every task in `tasks.md` on the branch is checked and pushed, without creating a checkpoint commit. Marking the PR ready triggers CI on the pull request.
+
+#### Scenario: Ready transition on completed tasks
+- **GIVEN** every task in `tasks.md` on branch `issue-42` is checked and pushed
+- **WHEN** the manager evaluates issue #42
+- **THEN** it marks the PR ready for review and CI runs on the PR
+
+#### Scenario: Approval cleared by implementation pushes
+- **GIVEN** a maintainer approved the draft PR for issue #42 and apply started
+- **WHEN** implementation commits are pushed to the branch
+- **THEN** the approval is cleared because the repository requires review after changes, and the PR stays in draft until tasks complete
+
+### Requirement: CI failures are addressed on the ready PR
+The agent SHALL treat failing CI checks on a ready-for-review pull request as feedback and delegate fixes on the same branch and PR.
+
+#### Scenario: Failing checks delegate a fix
+- **GIVEN** the PR for issue #42 is ready for review and its CI checks fail
+- **WHEN** the manager evaluates issue #42
+- **THEN** it delegates implementation fixes on the same branch and PR — never a second PR
+
 ## MODIFIED Requirements
 
 ### Requirement: Watch for maintainer feedback during review
-The agent SHALL monitor pull request comments and reviews from maintainers and rerun the apply workflow only when unprocessed maintainer input requests changes (a `CHANGES_REQUESTED` review or a PR comment). An approval by a maintainer on a ready-for-review PR hands off to the archive stage; an approval on a proposal-stage draft PR is apply intent and starts implementation instead.
+The agent SHALL monitor pull request comments, reviews, and CI check status, and rerun the apply workflow only when unprocessed maintainer input requests changes (a `CHANGES_REQUESTED` review or a PR comment) or CI checks fail on the ready PR. An approval by a maintainer on a ready-for-review PR triggers sync and archive — the agent commits the archived artifacts and never merges; an approval on a proposal-stage draft PR is apply intent and starts implementation instead.
 
 #### Scenario: Maintainer requests changes on PR
 - **GIVEN** a PR is in review state
@@ -52,7 +73,12 @@ The agent SHALL monitor pull request comments and reviews from maintainers and r
 #### Scenario: Approval hands off to archive
 - **GIVEN** a PR is ready for review
 - **WHEN** a maintainer submits an approving review
-- **THEN** the agent proceeds to the archive stage instead of rerunning apply
+- **THEN** the agent delegates sync and archive instead of rerunning apply, and never merges
+
+#### Scenario: CI failure revises implementation
+- **GIVEN** a PR is ready for review and its CI checks fail
+- **WHEN** the agent polls
+- **THEN** the agent delegates implementation fixes on the same branch and PR
 
 #### Scenario: Already-processed feedback not reprocessed
 - **GIVEN** a maintainer's change request has already been addressed
