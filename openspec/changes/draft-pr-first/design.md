@@ -80,3 +80,36 @@ Option B, with option C's compatibility layer: the PR is the primary surface; is
 - **Worker prompt** (`src/worker.ts`): unchanged in substance — the PR-body sync rules already exist.
 - **Evidence gate** (`src/evidence.ts`): no schema change; a draft PR appearing is agent-side output and must never fire the gate.
 - **Docs**: `docs/architecture.md` state machine updates; the `CHANGELOG.md` entry moves from Unreleased to a CalVer release.
+- **Signing**: new `signed-commits` capability — see the addendum below; the proxy gains a Unix-socket signing endpoint and the agent image gains a `git-sign-proxy` client.
+
+## Addendum: SSH-signed commits via the proxy
+
+### Context
+
+Every commit the agent creates (proposal artifacts, `agent-status:` checkpoints, implementation) is currently unsigned. The `deployment` spec already forbids SSH keys and credentials in the agent container, so the signing key cannot live there; the existing isolation pattern (proxy injects credentials, agent never sees them) extends naturally to signing.
+
+### Options
+
+- **A — SSH key in the agent container** (`user.signingKey` + `ssh-keygen` locally): rejected. Violates "Agent container has no direct credential access"; any worker session or SDK tool could read the key.
+- **B — Proxy-held key, Unix-socket signing service (chosen)**: the proxy loads the private key from a compose secret at startup and serves a Unix socket on a volume shared with the agent container; a `git-sign-proxy` client in the agent image is git's signing program. The key never crosses the container boundary; the signing API is explicit and testable.
+- **C — ssh-agent sidecar container with a forwarded socket**: works, but adds a third service and agent-forwarding plumbing for no gain over B.
+- **Key delivery — compose secret vs. volume mount**: compose secrets (`secrets:` with `file:`) chosen; they mount read-only at `/run/secrets/<name>`, attach to exactly one service, and keep the key file out of the image and the repo (`secrets/` is gitignored). A read-only volume mount was the fallback if secrets prove awkward for the deployment target.
+
+### Decision
+
+Option B, with compose secrets for key delivery.
+
+1. **Git side**: `docker-entrypoint.sh` configures `gpg.format=ssh`, `gpg.ssh.program=/usr/local/bin/git-sign-proxy`, and `user.signingKey` pointing at the mounted public key. Git then invokes `git-sign-proxy -Y sign -f <key.pub> -n git`, writes the bytes to sign (the commit object contents) to stdin, and reads the armored signature from stdout.
+2. **Client** (`git-sign-proxy`, new `cmd/git-sign-proxy` in the proxy Go module): parses the gpg-style arguments, reads stdin, connects to the Unix socket (env `SIGN_SOCK`, default `/run/sign-sock/sign.sock`), and speaks the wire protocol below. Status 0 → write the armored signature to stdout; status 1 → write the error message to stderr and exit non-zero. Fail-closed: an unsigned commit never lands. The client does not need to read the public key file — the proxy signs with the key it holds.
+3. **Wire protocol** (length-prefixed, big-endian):
+   - Request: `[u32 nsLen][ns][u32 payloadLen][payload]`
+   - Response: `[u8 status][u32 bodyLen][body]` — status 0 = armored signature, 1 = error message
+4. **Proxy signing endpoint**: a goroutine beside the HTTP server listens on the socket. It loads the OpenSSH private key (ed25519 recommended) from `SIGNING_KEY_PATH` (default `/run/secrets/git_signing_key`, a compose secret) at startup and fails fast if absent. For each request it signs `ssh_string(ns) || ssh_string(payload)` with `golang.org/x/crypto/ssh` and returns the armored `-----BEGIN SSH SIGNATURE-----` blob (base64 of the marshaled SSH signature struct) — the format git embeds in commits and `ssh-keygen -Y verify` accepts. It unlinks a stale socket on startup and creates the socket mode 0666: the shared volume is mounted into only the two services, and the agent runs as non-root (uid 1001) while the proxy runs as root.
+5. **Compose wiring**: top-level `secrets:` — `git_signing_key` (file `./secrets/git_signing_key`, attached to the proxy only) and `git_signing_key.pub` (attached to the agent, read-only, for `user.signingKey`). A named volume `sign-sock` is mounted at `/run/sign-sock` in both containers.
+6. **Client build**: the agent `Dockerfile` gains a `golang:1.24-alpine` builder stage that compiles `cmd/git-sign-proxy` from `proxy/` (the build context is the repo root) and copies the static binary to `/usr/local/bin`.
+
+### Consequences (addendum)
+
+- New capability `signed-commits` with a spec delta in this change; `proxy-auth` and `deployment` specs are unchanged — their isolation requirements already cover key placement, and the signing endpoint is a new proxy responsibility owned by `signed-commits`.
+- `docs/architecture.md` gains the signing flow (git → client → Unix socket → proxy → key); README/`.env.example` document creating `secrets/git_signing_key{,.pub}`.
+- The CHANGELOG entry for this change covers both the PR-first workflow and signed commits.

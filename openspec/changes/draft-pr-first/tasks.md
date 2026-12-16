@@ -27,11 +27,21 @@
 
 - [ ] PR closed without merge → record + wait; never reopen or re-delegate (manager prompt, guard, tests)
 
-## 6. Docs and changelog
+## 6. SSH-signed commits via the signing proxy
 
-- [ ] Update `docs/architecture.md` workflow state machine diagram and waiting-state paragraph
+- [ ] Proxy: add a Unix-socket signing endpoint (goroutine beside the HTTP server) speaking the wire protocol — request `[u32 nsLen][ns][u32 payloadLen][payload]`, response `[u8 status][u32 bodyLen][body]` with status 0 = armored signature, 1 = error message; load the OpenSSH private key from `SIGNING_KEY_PATH` (default `/run/secrets/git_signing_key`) and fail fast if absent; sign `ssh_string(ns) || ssh_string(payload)` with `golang.org/x/crypto/ssh`; unlink a stale socket on startup and create it mode 0666
+- [ ] Proxy: Go tests for framing and a signing round-trip (verify the armored output with `ssh-keygen -Y verify -n git` against the public key)
+- [ ] Client: add `cmd/git-sign-proxy` to the proxy Go module — parse `-Y sign -f <key.pub> -n <namespace>`, read stdin, forward `{namespace, payload}` to `SIGN_SOCK` (default `/run/sign-sock/sign.sock`), write the armored signature to stdout on status 0 or the error to stderr with a non-zero exit on status 1; unit-test the framing
+- [ ] Agent image: add a `golang:1.24-alpine` builder stage to `Dockerfile` that compiles `cmd/git-sign-proxy` from `proxy/` into `/usr/local/bin`
+- [ ] Entrypoint: configure `git config --global gpg.format ssh`, `gpg.ssh.program /usr/local/bin/git-sign-proxy`, and `user.signingKey /run/secrets/git_signing_key.pub`; update the header comment (still no private key in this container)
+- [ ] Compose: top-level `secrets:` — `git_signing_key` (file `./secrets/git_signing_key`, proxy only) and `git_signing_key.pub` (agent, read-only); named volume `sign-sock` mounted at `/run/sign-sock` in both services; add `secrets/` to `.gitignore`; document key generation in README/`.env.example`
+
+## 7. Docs and changelog
+
+- [ ] Update `docs/architecture.md` workflow state machine diagram, waiting-state paragraph, and the signing flow (git → `git-sign-proxy` → Unix socket → proxy → key)
 - [ ] On release: move the draft-pr-first entry in `CHANGELOG.md` from Unreleased to a new CalVer version; bump `package.json`
 
-## 7. Verify
+## 8. Verify
 
+- [ ] `cd proxy && go vet ./... && go test ./...`
 - [ ] `npm run lint && npm run typecheck && npm test`
