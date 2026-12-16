@@ -1,10 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Agent } from "../agent.js";
 import { memoryFilePath } from "../memory.js";
-import { TestHarness } from "./harness.js";
+import { TestHarness, type FakePullRequest } from "./harness.js";
 
 function issueFixture(overrides: Record<string, unknown> = {}): unknown {
   return {
@@ -26,6 +27,21 @@ function commentFixture(
   return { id, user: { login: author }, body, created_at: createdAt };
 }
 
+function draftPRFixture(overrides: Partial<FakePullRequest> = {}): FakePullRequest {
+  return {
+    number: 7,
+    state: "OPEN",
+    merged: false,
+    isDraft: true,
+    reviewDecision: null,
+    checkStatus: null,
+    headRefName: "issue-42",
+    headRefOid: "abc123",
+    comments: [],
+    ...overrides,
+  };
+}
+
 describe("Manager loop integration", () => {
   it("takes no action when a proposal exists and no new maintainer feedback arrived", async () => {
     // Regression test for the idempotency bug: the old loop re-ran the
@@ -38,12 +54,13 @@ describe("Manager loop integration", () => {
       harness.github.comments[42] = [
         commentFixture(
           "openspec-bot",
-          "Proposal posted: add feature X with tasks 1-3. Review and change the label to agent:apply when ready.",
+          "Proposal posted: add feature X with tasks 1-3. See the draft PR — feedback belongs there.",
           "2026-12-01T10:00:00Z",
           1001
         ),
       ];
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.github.pullRequests = [draftPRFixture()];
+      harness.createIssueBranch(42);
       writeFileSync(
         join(harness.sessionsDir, "memory.md"),
         "# Agent Memory\n\n## issue-42\n" +
@@ -99,12 +116,13 @@ describe("Manager loop integration", () => {
       harness.github.comments[42] = [
         commentFixture(
           "openspec-bot",
-          "Proposal posted: add feature X with tasks 1-3. Review and change the label to agent:apply when ready.",
+          "Proposal posted: add feature X with tasks 1-3. See the draft PR — feedback belongs there.",
           "2026-12-01T10:00:00Z",
           1001
         ),
       ];
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.github.pullRequests = [draftPRFixture()];
+      harness.createIssueBranch(42);
       writeFileSync(
         join(harness.sessionsDir, "memory.md"),
         "# Agent Memory\n\n## issue-42\n" +
@@ -173,7 +191,8 @@ describe("Manager loop integration", () => {
           1002
         ),
       ];
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.github.pullRequests = [draftPRFixture()];
+      harness.createIssueBranch(42);
       writeFileSync(
         join(harness.sessionsDir, "memory.md"),
         "# Agent Memory\n\n## issue-42\n" +
@@ -247,7 +266,8 @@ describe("Manager loop integration", () => {
           1001
         ),
       ];
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.github.pullRequests = [draftPRFixture()];
+      harness.createIssueBranch(42);
       harness.managerTurns = [
         {
           name: "bash",
@@ -257,7 +277,7 @@ describe("Manager loop integration", () => {
               "'- phase: propose' '- labels: agent:propose' " +
               "'- last-processed-comment: none' '- pending: none' " +
               "'- last-error: none' " +
-              "'- notes: reconstructed from branch state (agent-status: proposed)' " +
+              "'- notes: reconstructed from PR state (draft PR, no maintainer input)' " +
               `>> ${memoryFilePath(harness.sessionsDir)}`,
           },
         },
@@ -274,8 +294,8 @@ describe("Manager loop integration", () => {
       assert.ok(managerRequests[0], "manager session should have run");
       assert.match(
         managerRequests[0].systemPrompt,
-        /"lastStatus": "proposed"/,
-        "snapshot should carry the branch checkpoint for reconstruction"
+        /"isDraft": true/,
+        "snapshot should carry the PR state for reconstruction"
       );
       assert.deepStrictEqual(
         await harness.postedComments(),
@@ -360,15 +380,16 @@ describe("Manager loop integration", () => {
     try {
       harness.github.issues = [issueFixture()];
       harness.github.comments[42] = [];
-      // Memory says pr-ready but the branch checkpoint says proposed and the
-      // label is still agent:propose: inconsistent state.
+      // Memory says archive but the PR is still an open draft with no
+      // approval: inconsistent state.
       const sessionsDir = harness.sessionsDir;
       writeFileSync(
         join(sessionsDir, "memory.md"),
-        "# Agent Memory\n\n## issue-42\n- phase: pr-ready\n- labels: agent:propose\n",
+        "# Agent Memory\n\n## issue-42\n- phase: archive\n- labels: agent:propose\n",
         "utf8"
       );
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.github.pullRequests = [draftPRFixture()];
+      harness.createIssueBranch(42);
       harness.managerTurns = [
         {
           name: "bash",
@@ -378,12 +399,12 @@ describe("Manager loop integration", () => {
               "'- phase: waiting' '- labels: agent:propose' " +
               "'- last-processed-comment: none' '- pending: none' " +
               "'- last-error: none' " +
-              "'- notes: inconsistency recorded: memory said pr-ready but branch is at proposed with label agent:propose; no action taken' " +
+              "'- notes: inconsistency recorded: memory said archive but the PR is an open draft with no approval; no action taken' " +
               `>> ${memoryFilePath(harness.sessionsDir)}`,
           },
         },
         {
-          text: "State is inconsistent (memory pr-ready vs branch proposed). Recorded the inconsistency and took no workflow action.",
+          text: "State is inconsistent (memory archive vs open draft PR). Recorded the inconsistency and took no workflow action.",
         },
       ];
       await harness.applyState();
@@ -484,12 +505,13 @@ describe("Manager loop integration", () => {
       harness.github.comments[42] = [
         commentFixture(
           "openspec-bot",
-          "Proposal posted: add feature X. Review and change the label to agent:apply when ready.",
+          "Proposal posted: add feature X. See the draft PR — feedback belongs there.",
           "2026-12-01T10:00:00Z",
           1001
         ),
       ];
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.github.pullRequests = [draftPRFixture()];
+      harness.createIssueBranch(42);
       writeFileSync(
         join(harness.sessionsDir, "memory.md"),
         "# Agent Memory\n\n## issue-42\n" +
@@ -527,6 +549,61 @@ describe("Manager loop integration", () => {
         await harness.workerRequests(),
         [],
         "the agent's own comment must not retrigger work"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("cleans up the branch and session when the PR is merged", async () => {
+    // Post-merge cleanup is system-owned: a poll that observes a merged PR
+    // deletes the local branch and session directory, never on manager
+    // initiative.
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [];
+      harness.github.pullRequests = [
+        draftPRFixture({
+          state: "MERGED",
+          merged: true,
+          isDraft: false,
+          reviewDecision: "APPROVED",
+        }),
+      ];
+      harness.createIssueBranch(42);
+      mkdirSync(join(harness.sessionsDir, "42"), { recursive: true });
+      writeFileSync(
+        join(harness.sessionsDir, "42", "session.json"),
+        "{}",
+        "utf8"
+      );
+      harness.managerTurns = [
+        {
+          text: "Issue 42: PR merged; cleanup is handled by the system. No action.",
+        },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      const branchGone = (() => {
+        try {
+          execFileSync("git", ["show-ref", "--verify", "--quiet", "refs/heads/issue-42"], {
+            cwd: harness.repoDir,
+            stdio: "pipe",
+          });
+          return false;
+        } catch {
+          return true;
+        }
+      })();
+      assert.ok(branchGone, "the local issue branch must be deleted after merge");
+      assert.ok(
+        !existsSync(join(harness.sessionsDir, "42")),
+        "the session directory must be deleted after merge"
       );
     } finally {
       await harness.close();

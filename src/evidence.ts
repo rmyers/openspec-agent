@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentStatus } from "./agent.js";
 import { classifyCommentRole, isInScopeIssue } from "./manager.js";
 
 export const EVIDENCE_FILE_NAME = "evidence.json";
-export const EVIDENCE_VERSION = 2;
+export const EVIDENCE_VERSION = 3;
 
 // Evidence carries only identifiers, authors, timestamps, labels, states,
-// review decisions, and shas — never comment or issue body text.
+// review decisions, CI check status, and shas — never comment or issue body
+// text.
 export interface EvidenceComment {
   id: number;
   author: string;
@@ -18,7 +18,11 @@ export interface EvidencePR {
   number: number;
   state: string;
   merged: boolean;
+  isDraft: boolean;
   reviewDecision: string | null;
+  // CI check status of the PR head commit (GitHub StatusState: EXPECTED,
+  // ERROR, FAILURE, PENDING, SUCCESS) or null when the head has no checks.
+  checkStatus: string | null;
   headRefName: string;
   headSha: string;
   comments: EvidenceComment[];
@@ -30,7 +34,6 @@ export interface EvidencePR {
 export interface EvidenceBranch {
   localSha: string | null;
   remoteSha: string | null;
-  lastStatus: AgentStatus | null;
 }
 
 export interface EvidenceIssue {
@@ -75,11 +78,17 @@ interface GraphQlPrNode {
   number?: number;
   state?: string;
   merged?: boolean;
+  isDraft?: boolean;
   reviewDecision?: string | null;
   headRefName?: string;
   headRefOid?: string;
   comments?: { nodes?: GraphQlCommentNode[] } | null;
   reviewThreads?: { nodes?: GraphQlReviewThreadNode[] } | null;
+  commits?: {
+    nodes?: Array<{
+      commit?: { statusCheckRollup?: { state?: string } | null } | null;
+    } | null> | null;
+  } | null;
 }
 
 interface GraphQlRefNode {
@@ -129,14 +138,24 @@ export function buildEvidenceQuery(): string {
         }
       }
     }
-    pullRequests(first: 100, states: [OPEN, MERGED]) {
+    pullRequests(first: 100, states: [OPEN, CLOSED, MERGED]) {
       nodes {
         number
         state
         merged
+        isDraft
         reviewDecision
         headRefName
         headRefOid
+        commits(last: 1) {
+          nodes {
+            commit {
+              statusCheckRollup {
+                state
+              }
+            }
+          }
+        }
         comments(last: 50) {
           nodes {
             databaseId
@@ -207,6 +226,13 @@ function parseReviewComments(
   );
 }
 
+// parseCheckStatus reads the CI check status rollup of the PR's head commit
+// (the last entry of the commits connection). A PR without checks yields null.
+function parseCheckStatus(node: GraphQlPrNode): string | null {
+  const state = node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state;
+  return typeof state === "string" ? state : null;
+}
+
 // parseEvidenceResponse turns a GraphQL evidence response into the Evidence
 // structure, keeping only in-scope issues (the `agent` label or a legacy
 // `agent:*` label) and matching each issue to its pull request by head branch
@@ -227,7 +253,9 @@ export function parseEvidenceResponse(response: unknown): Evidence {
       number: node.number,
       state: node.state ?? "",
       merged: node.merged === true,
+      isDraft: node.isDraft === true,
       reviewDecision: node.reviewDecision ?? null,
+      checkStatus: parseCheckStatus(node),
       headRefName: node.headRefName,
       headSha: node.headRefOid ?? "",
       comments: parseComments(node.comments?.nodes),
@@ -262,7 +290,6 @@ export function parseEvidenceResponse(response: unknown): Evidence {
       branch: {
         localSha: null,
         remoteSha: refsByBranch.get(`refs/heads/issue-${node.number}`) ?? null,
-        lastStatus: null,
       },
       pr,
     };
@@ -287,12 +314,13 @@ export interface GateDecision {
 // only when the evidence diff shows new input — a missing or incompatible
 // previous file, an in-scope issue added or removed, a new maintainer-role
 // comment on the issue, its PR conversation, or its inline PR review comments,
-// a review decision change, a tracked PR's state/merged change or replacement
-// by a different PR, or manager wake-up signals in the previous file.
-// Agent-produced changes (the agent's own comment ids, branch and PR head
-// shas, agent-status advancement) never fire the gate. The gate never
-// interprets signal content, only presence. Kept pure so it can be
-// unit-tested without GitHub or the SDK.
+// a review decision change, a CI check status change on a tracked PR, a
+// tracked PR's state/merged change or replacement by a different PR, or
+// manager wake-up signals in the previous file. Agent-produced changes (the
+// agent's own comment ids, branch and PR head shas, draft-to-ready transitions
+// it performed, and approvals dismissed by its own pushes) never fire the
+// gate. The gate never interprets signal content, only presence. Kept pure so
+// it can be unit-tested without GitHub or the SDK.
 export function evaluateGate(
   previous: EvidenceFile | null,
   fresh: Evidence,
@@ -401,12 +429,31 @@ export function evaluateGate(
       const prevDecision = prev.pr.reviewDecision ?? null;
       const curDecision = cur.pr.reviewDecision ?? null;
       if (prevDecision !== curDecision) {
-        reasons.push(
-          `review decision for issue #${key} changed from ${prevDecision ?? "none"} to ${curDecision ?? "none"}`
-        );
+        // An approval dismissed by the agent's own push (head sha advanced,
+        // APPROVED -> REVIEW_REQUIRED) is agent-produced output, not
+        // maintainer input: the repository requires review after changes, so
+        // every push clears the approval that authorized the last transition.
+        const dismissedByAgentPush =
+          prev.pr.headSha !== cur.pr.headSha &&
+          prevDecision === "APPROVED" &&
+          curDecision === "REVIEW_REQUIRED";
+        if (!dismissedByAgentPush) {
+          reasons.push(
+            `review decision for issue #${key} changed from ${prevDecision ?? "none"} to ${curDecision ?? "none"}`
+          );
+        }
       }
       if (prev.pr.state !== cur.pr.state || prev.pr.merged !== cur.pr.merged) {
         reasons.push(`PR state for issue #${key} changed`);
+      }
+      // CI check status changes are input: a ready PR whose checks fail owes
+      // the agent a fix, even though the agent's own push triggered the run.
+      const prevChecks = prev.pr.checkStatus ?? null;
+      const curChecks = cur.pr.checkStatus ?? null;
+      if (prevChecks !== curChecks) {
+        reasons.push(
+          `CI check status for issue #${key} changed from ${prevChecks ?? "none"} to ${curChecks ?? "none"}`
+        );
       }
     } else if (prev.pr && !cur.pr) {
       reasons.push(`PR for issue #${key} left tracking (closed?)`);
@@ -471,20 +518,18 @@ export function writeEvidenceFile(path: string, evidence: Evidence): void {
   );
 }
 
-// LocalBranchEvidence is the local-git half of branch evidence: shas and the
-// latest agent-status tag read from the repository clone.
+// LocalBranchEvidence is the local-git half of branch evidence: the local and
+// remote shas read from the repository clone.
 export interface LocalBranchEvidence {
   exists: boolean;
   localSha: string | null;
   remoteSha: string | null;
-  lastStatus: AgentStatus | null;
-  taskNumber?: number;
 }
 
 // mergeBranchEvidence folds local git branch evidence into parsed evidence:
-// the local sha and latest agent-status tag come from git, and the remote sha
-// prefers the GraphQL ref value, falling back to the local remote-tracking
-// ref. Mutates and returns the evidence. Kept pure so it can be unit-tested.
+// the local sha comes from git, and the remote sha prefers the GraphQL ref
+// value, falling back to the local remote-tracking ref. Mutates and returns
+// the evidence. Kept pure so it can be unit-tested.
 export function mergeBranchEvidence(
   evidence: Evidence,
   branches: Record<number, LocalBranchEvidence>
@@ -498,7 +543,6 @@ export function mergeBranchEvidence(
     if (issue.branch.remoteSha === null) {
       issue.branch.remoteSha = local.remoteSha;
     }
-    issue.branch.lastStatus = local.lastStatus;
   }
   return evidence;
 }

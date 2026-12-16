@@ -25,7 +25,7 @@ fields:
   or "none"
 - last-review-decision: APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | none
   — the pull request review decision already processed for this issue
-- pending: agent-side work awaiting completion (a failed checkpoint, an
+- pending: agent-side work awaiting completion (a failed worker task, an
   unfinished retry), or "none" — maintainer-side steps such as review are
   never pending and never justify delegating work
 - last-error: the most recent worker error for this issue, or "none"

@@ -57,18 +57,6 @@ export interface Comment {
   createdAt: string;
 }
 
-export type AgentStatus =
-  | "proposed"
-  | "pr-created"
-  | "applied-task"
-  | "pr-ready"
-  | "archived";
-
-export interface StateInfo {
-  status: AgentStatus;
-  taskNumber?: number;
-}
-
 // buildIssueAttributionHeaders returns the internal attribution headers that
 // tag a session's provider requests with the issue number. Kept pure so it can
 // be unit-tested without the SDK.
@@ -184,23 +172,11 @@ export function buildGhApiArgs(
   return args;
 }
 
-// parseAgentStatusTag extracts the agent-status checkpoint from a commit
-// message. Kept pure so it can be unit-tested without git.
-export function parseAgentStatusTag(commitMessage: string): StateInfo | null {
-  const match = commitMessage.match(/agent-status:\s*([a-z-]+?)(?:-(\d+))?(?:\s|$)/);
-  if (!match) {
-    return null;
-  }
-  const status = match[1] as AgentStatus;
-  const taskNumber = match[2] ? parseInt(match[2], 10) : undefined;
-  return { status, taskNumber };
-}
-
-// readBranchEvidence reads an issue branch's local and remote shas plus the
-// latest agent-status checkpoint from the repository clone. The local branch
-// takes precedence for the checkpoint; the remote-tracking ref is the fallback
-// so state survives on a fresh clone. Kept as a plain function so it can be
-// unit-tested against a throwaway repository.
+// readBranchEvidence reads an issue branch's local and remote shas from the
+// repository clone. The local branch takes precedence; the remote-tracking ref
+// is the fallback so state survives on a fresh clone. Workflow state itself
+// comes from PR state and tasks.md, not from commit tags. Kept as a plain
+// function so it can be unit-tested against a throwaway repository.
 export function readBranchEvidence(
   repoPath: string,
   issueNumber: number
@@ -218,33 +194,13 @@ export function readBranchEvidence(
     }
   };
 
-  const localSubject = git(`log -1 --format=%s ${branchName}`);
-  const remoteSubject =
-    localSubject === null
-      ? git(`log -1 --format=%s origin/${branchName}`)
-      : null;
-  const subject = localSubject ?? remoteSubject;
-
-  let lastStatus: AgentStatus | null = null;
-  let taskNumber: number | undefined;
-  if (subject !== null) {
-    const state = parseAgentStatusTag(subject);
-    if (state) {
-      lastStatus = state.status;
-      taskNumber = state.taskNumber;
-    }
-  }
-
-  const localSha =
-    localSubject === null ? null : git(`rev-parse refs/heads/${branchName}`);
+  const localSha = git(`rev-parse refs/heads/${branchName}`);
   const remoteSha = git(`rev-parse refs/remotes/origin/${branchName}`);
 
   return {
     exists: localSha !== null || remoteSha !== null,
     localSha,
     remoteSha,
-    lastStatus,
-    taskNumber,
   };
 }
 
@@ -275,13 +231,23 @@ export class Agent {
     this.running = false;
   }
 
-  // pollOnce runs one evidence-gated cycle: collect minimal evidence, diff it
-  // against the persisted file, and run the manager LLM cycle only when the
-  // gate fires. The observed evidence is written before the manager cycle so
-  // manager-written wake-up signals persist until the next poll's rewrite.
+  // pollOnce runs one evidence-gated cycle: collect minimal evidence, clean
+  // up merged issues, diff the evidence against the persisted file, and run
+  // the manager LLM cycle only when the gate fires. The observed evidence is
+  // written before the manager cycle so manager-written wake-up signals
+  // persist until the next poll's rewrite.
   private async pollOnce(): Promise<void> {
     const agentLogin = await this.resolveAgentLogin();
     const { evidence: fresh, branches } = this.collectEvidence();
+
+    // Post-merge cleanup is deterministic and system-owned: a merged PR ends
+    // the workflow for its issue regardless of the gate.
+    for (const [key, issue] of Object.entries(fresh.issues)) {
+      if (issue.pr?.merged) {
+        await this.cleanupAfterMerge(Number(key));
+      }
+    }
+
     const evidencePath = evidenceFilePath(this.config.sessionsDir);
     const previous = readEvidenceFile(evidencePath);
     const decision = evaluateGate(previous, fresh, {
@@ -306,13 +272,7 @@ export class Agent {
     for (const issue of issues) {
       if (isInScopeIssue(issue.labels)) {
         const local = branches[issue.number];
-        branchStates[issue.number] = local
-          ? {
-              exists: local.exists,
-              lastStatus: local.lastStatus,
-              taskNumber: local.taskNumber,
-            }
-          : this.readBranchState(issue.number);
+        branchStates[issue.number] = { exists: local?.exists ?? false };
       }
     }
     const snapshot = buildSnapshot({
@@ -329,9 +289,9 @@ export class Agent {
   }
 
   // collectEvidence fetches the minimal GraphQL evidence for one poll and
-  // merges in the local git branch evidence (shas and agent-status tags).
-  // It also returns the per-issue branch records so callers can build branch
-  // states without re-reading git for the same branches.
+  // merges in the local git branch evidence (shas). It also returns the
+  // per-issue branch records so callers can build branch states without
+  // re-reading git for the same branches.
   private collectEvidence(): {
     evidence: Evidence;
     branches: Record<number, LocalBranchEvidence>;
@@ -358,18 +318,6 @@ export class Agent {
       );
     }
     return { evidence: mergeBranchEvidence(evidence, branches), branches };
-  }
-
-  // readBranchState reports whether an issue branch exists and its latest
-  // agent-status checkpoint, so the manager can reconstruct memory after loss
-  // without running git itself.
-  private readBranchState(issueNumber: number): BranchState {
-    const evidence = readBranchEvidence(this.config.repoPath, issueNumber);
-    return {
-      exists: evidence.exists,
-      lastStatus: evidence.lastStatus,
-      taskNumber: evidence.taskNumber,
-    };
   }
 
   // resolveAgentLogin fetches the agent's own GitHub account once per process
@@ -431,12 +379,11 @@ export class Agent {
   }
 
   // createManagerToolDeps builds the delegate tool's dependencies for one
-  // cycle: worker creation, post-archive cleanup, and a guard that refuses
-  // delegations the snapshot proves are unjustified (waiting on maintainer).
+  // cycle: worker creation and a guard that refuses delegations the snapshot
+  // proves are unjustified (waiting on maintainer).
   private createManagerToolDeps(snapshot: ManagerSnapshot): ManagerToolDeps {
     return {
       createWorkerSession: (issueNumber) => this.createWorkerSession(issueNumber),
-      onArchiveComplete: (issueNumber) => this.cleanupAfterMerge(issueNumber),
       guardDelegation: (issueNumber) => {
         const issue = snapshot.issues.find(
           (candidate) => candidate.number === issueNumber
@@ -620,11 +567,27 @@ export class Agent {
     return model;
   }
 
-  // cleanupAfterMerge is the TS-gated post-archive mechanism: it runs only
-  // after a successful archive delegation, never on manager initiative.
+  // cleanupAfterMerge is the TS-gated post-merge mechanism: it runs when a
+  // poll observes a merged PR for an issue, never on manager initiative. It
+  // is idempotent and silent when there is nothing left to clean up — merged
+  // PRs stay merged, so later polls must not log or error.
   private async cleanupAfterMerge(issueNumber: number): Promise<void> {
     const branchName = `issue-${issueNumber}`;
     const sessionDir = join(this.config.sessionsDir, String(issueNumber));
+
+    let branchExists = false;
+    try {
+      execSync(`git show-ref --verify --quiet refs/heads/${branchName}`, {
+        cwd: this.config.repoPath,
+        stdio: "pipe",
+      });
+      branchExists = true;
+    } catch {
+      branchExists = false;
+    }
+    if (!branchExists && !existsSync(sessionDir)) {
+      return;
+    }
 
     try {
       // Delete local branch

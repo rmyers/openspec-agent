@@ -44,7 +44,7 @@ function baselineEvidence(): Evidence {
           },
         ],
         prComments: [],
-        branch: { localSha: null, remoteSha: null, lastStatus: null },
+        branch: { localSha: null, remoteSha: null },
         pr: null,
       },
     },
@@ -65,7 +65,7 @@ describe("Evidence-gated polling", () => {
           1001
         ),
       ];
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.createIssueBranch(42);
       writeEvidenceFile(evidenceFilePath(harness.sessionsDir), baselineEvidence());
       harness.managerTurns = [{ text: "must not run" }];
       await harness.applyState();
@@ -107,7 +107,7 @@ describe("Evidence-gated polling", () => {
           1002
         ),
       ];
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.createIssueBranch(42);
       writeEvidenceFile(evidenceFilePath(harness.sessionsDir), baselineEvidence());
       harness.managerTurns = [
         { text: "Issue 42: new maintainer feedback recorded; revision delegated." },
@@ -165,26 +165,30 @@ describe("Evidence-gated polling", () => {
           number: 7,
           state: "OPEN",
           merged: false,
+          isDraft: false,
           reviewDecision: "APPROVED",
+          checkStatus: null,
           headRefName: "issue-42",
           headRefOid: "abc123",
           comments: [],
         },
       ];
-      harness.createIssueBranch(42, "agent-status: pr-ready");
+      harness.createIssueBranch(42);
       const evidence = baselineEvidence();
       evidence.issues["42"].pr = {
         number: 7,
         state: "OPEN",
         merged: false,
+        isDraft: false,
         reviewDecision: null,
+        checkStatus: null,
         headRefName: "issue-42",
         headSha: "abc123",
         comments: [],
       };
       writeEvidenceFile(evidenceFilePath(harness.sessionsDir), evidence);
       harness.managerTurns = [
-        { text: "Issue 42: PR approved; archive delegated." },
+        { text: "Issue 42: PR approved; sync & archive delegated." },
       ];
       await harness.applyState();
 
@@ -227,7 +231,9 @@ describe("Evidence-gated polling", () => {
           number: 7,
           state: "OPEN",
           merged: false,
+          isDraft: false,
           reviewDecision: null,
+          checkStatus: null,
           headRefName: "issue-42",
           headRefOid: "abc123",
           comments: [],
@@ -244,13 +250,15 @@ describe("Evidence-gated polling", () => {
           ],
         },
       ];
-      harness.createIssueBranch(42, "agent-status: pr-ready");
+      harness.createIssueBranch(42);
       const evidence = baselineEvidence();
       evidence.issues["42"].pr = {
         number: 7,
         state: "OPEN",
         merged: false,
+        isDraft: false,
         reviewDecision: null,
+        checkStatus: null,
         headRefName: "issue-42",
         headSha: "abc123",
         comments: [],
@@ -297,7 +305,7 @@ describe("Evidence-gated polling", () => {
           1001
         ),
       ];
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.createIssueBranch(42);
       const evidencePath = evidenceFilePath(harness.sessionsDir);
       harness.managerTurns = [
         {
@@ -382,7 +390,7 @@ describe("Evidence-gated polling", () => {
           1002
         ),
       ];
-      harness.createIssueBranch(42, "agent-status: proposed");
+      harness.createIssueBranch(42);
       writeEvidenceFile(evidenceFilePath(harness.sessionsDir), baselineEvidence());
       harness.managerTurns = [{ text: "must not run" }];
       await harness.applyState();
@@ -394,6 +402,121 @@ describe("Evidence-gated polling", () => {
         await harness.managerRequests(),
         [],
         "agent-produced comment ids and branch shas must not fire the gate"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("fires exactly one cycle on a CI check status change", async () => {
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [
+        commentFixture(
+          "openspec-bot",
+          "Proposal posted: add feature X.",
+          "2026-12-01T10:00:00Z",
+          1001
+        ),
+      ];
+      harness.github.pullRequests = [
+        {
+          number: 7,
+          state: "OPEN",
+          merged: false,
+          isDraft: false,
+          reviewDecision: null,
+          checkStatus: "FAILURE",
+          headRefName: "issue-42",
+          headRefOid: "abc123",
+          comments: [],
+        },
+      ];
+      harness.createIssueBranch(42);
+      const evidence = baselineEvidence();
+      evidence.issues["42"].pr = {
+        number: 7,
+        state: "OPEN",
+        merged: false,
+        isDraft: false,
+        reviewDecision: null,
+        checkStatus: "PENDING",
+        headRefName: "issue-42",
+        headSha: "abc123",
+        comments: [],
+      };
+      writeEvidenceFile(evidenceFilePath(harness.sessionsDir), evidence);
+      harness.managerTurns = [
+        { text: "Issue 42: CI failing on the ready PR; fixes delegated." },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.strictEqual(
+        managerRequests.length,
+        1,
+        "a CI check status change must fire exactly one manager cycle"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("does not fire on agent-produced draft-to-ready and approval dismissal", async () => {
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [
+        commentFixture(
+          "openspec-bot",
+          "Proposal posted: add feature X.",
+          "2026-12-01T10:00:00Z",
+          1001
+        ),
+      ];
+      harness.github.pullRequests = [
+        {
+          number: 7,
+          state: "OPEN",
+          merged: false,
+          isDraft: false,
+          reviewDecision: "REVIEW_REQUIRED",
+          checkStatus: null,
+          headRefName: "issue-42",
+          headRefOid: "bbb",
+          comments: [],
+        },
+      ];
+      harness.createIssueBranch(42);
+      const evidence = baselineEvidence();
+      evidence.issues["42"].pr = {
+        number: 7,
+        state: "OPEN",
+        merged: false,
+        isDraft: true,
+        reviewDecision: "APPROVED",
+        checkStatus: null,
+        headRefName: "issue-42",
+        headSha: "aaa",
+        comments: [],
+      };
+      writeEvidenceFile(evidenceFilePath(harness.sessionsDir), evidence);
+      harness.managerTurns = [{ text: "must not run" }];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      assert.deepStrictEqual(
+        await harness.managerRequests(),
+        [],
+        "draft-to-ready and an approval dismissed by the agent's own push are agent-produced"
       );
     } finally {
       await harness.close();

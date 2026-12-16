@@ -34,7 +34,12 @@ export interface FakePullRequest {
   number: number;
   state: string;
   merged: boolean;
+  isDraft?: boolean;
   reviewDecision: string | null;
+  // CI check status of the PR head (GitHub StatusState) or null/undefined
+  // when the head has no checks. The server reshapes it into the commits
+  // connection the evidence parser expects.
+  checkStatus?: string | null;
   headRefName: string;
   headRefOid: string;
   comments: FakePullRequestComment[];
@@ -177,9 +182,9 @@ export class TestHarness {
     });
   }
 
-  // createIssueBranch sets up an issue branch with a checkpoint commit so the
+  // createIssueBranch sets up an issue branch with a work commit so the
   // snapshot's branchState reflects prior work.
-  createIssueBranch(issueNumber: number, statusMessage: string): void {
+  createIssueBranch(issueNumber: number, message?: string): void {
     const current = execFileSync(
       "git",
       ["rev-parse", "--abbrev-ref", "HEAD"],
@@ -195,10 +200,11 @@ export class TestHarness {
       "utf8"
     );
     execFileSync("git", ["add", "-A"], { cwd: this.repoDir, stdio: "pipe" });
-    execFileSync("git", ["commit", "-m", statusMessage], {
-      cwd: this.repoDir,
-      stdio: "pipe",
-    });
+    execFileSync(
+      "git",
+      ["commit", "-m", message ?? `work on issue ${issueNumber}`],
+      { cwd: this.repoDir, stdio: "pipe" }
+    );
     execFileSync("git", ["checkout", current], {
       cwd: this.repoDir,
       stdio: "pipe",

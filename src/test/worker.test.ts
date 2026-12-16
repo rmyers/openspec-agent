@@ -37,11 +37,12 @@ describe("buildWorkerSystemPrompt", () => {
     assert.match(prompt, /creating or updating a pull request/);
   });
 
-  it("enforces one-task-at-a-time with checkbox and checkpoint commit", () => {
+  it("enforces one-task-at-a-time with checkbox, commit, and push", () => {
     assert.match(prompt, /one task at a time/i);
     assert.match(prompt, /mark that task's box `\[x\]`/);
-    assert.match(prompt, /agent-status: applied-task-<N>/);
+    assert.match(prompt, /commit the change with a message describing the task, and `git push`/);
     assert.match(prompt, /Never batch several tasks into one commit/);
+    assert.match(prompt, /Never create `agent-status:` checkpoint commits/);
   });
 
   it("keeps the PR description in sync with pushed work", () => {

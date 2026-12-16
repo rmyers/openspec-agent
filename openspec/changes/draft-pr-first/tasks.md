@@ -2,36 +2,36 @@
 
 ## 1. PR-state phase derivation — remove agent-status checkpoints
 
-- [ ] `src/manager.ts`: derive the workflow phase from PR state (`isDraft`, `reviewDecision`, CI check status, merged) + `tasks.md` checkboxes + memory; remove all `agent-status:` checkpoint-commit instructions from the playbook and prompt; add the ready-marking step (`gh pr ready` when all tasks are checked) and sync & archive delegation on approval at the ready stage
-- [ ] `src/worker.ts`: drop the `agent-status: applied-task-<N>` commit rule (keep the tasks.md checkbox and PR-body sync rules)
-- [ ] Update `src/test/manager.test.ts` and `src/test/worker.test.ts` prompt/guard assertions
+- [x] `src/manager.ts`: derive the workflow phase from PR state (`isDraft`, `reviewDecision`, CI check status, merged) + `tasks.md` checkboxes + memory; remove all `agent-status:` checkpoint-commit instructions from the playbook and prompt; add the ready-marking step (`gh pr ready` when all tasks are checked) and sync & archive delegation on approval at the ready stage
+- [x] `src/worker.ts`: drop the `agent-status: applied-task-<N>` commit rule (keep the tasks.md checkbox and PR-body sync rules)
+- [x] Update `src/test/manager.test.ts` and `src/test/worker.test.ts` prompt/guard assertions
 
 ## 2. Draft PR creation and issue summary comment
 
-- [ ] Playbook step: after the proposal artifacts are committed and pushed, open the draft PR via `gh api` (title references the issue; body = proposal summary + task checklist + "Resolves #<n>"); no checkpoint commit — the open PR is the state record
-- [ ] Issue comment becomes summary + PR link + "feedback belongs on the PR" reminder
-- [ ] Update tests
+- [x] Playbook step: after the proposal artifacts are committed and pushed, open the draft PR via `gh api` (title references the issue; body = proposal summary + task checklist + "Resolves #<n>"); no checkpoint commit — the open PR is the state record
+- [x] Issue comment becomes summary + PR link + "feedback belongs on the PR" reminder
+- [x] Update tests
 
 ## 3. Approval lifecycle — apply, ready, archive
 
-- [ ] Unprocessed `APPROVED` review on a proposal-stage draft (or apply-intent comment) → delegate apply on the existing branch/PR; implementation pushes clear the approval (repo requires review after changes)
-- [ ] All `tasks.md` boxes checked → manager marks the PR ready for review; CI runs
-- [ ] Failing checks on a ready PR → delegate fixes to the same branch/PR; comments/`CHANGES_REQUESTED` → delegate revisions
-- [ ] On proposal-stage approval: update the change's `proposal.md` `## Approval` section (`status: accepted`, `accepted-by: <login>`, `date: YYYY-MM-DD`) and commit to the branch
-- [ ] Unprocessed `APPROVED` on a ready PR → delegate sync & archive (openspec sync + archive); artifacts commit to the branch; never merge
-- [ ] After the archive push: wait — the human re-approves and merges, or requests last-minute changes (agent addresses on the same PR)
-- [ ] Distinguish approval at proposal stage (→ apply) vs ready stage (→ sync & archive)
-- [ ] Update `src/test/manager.test.ts`
+- [x] Unprocessed `APPROVED` review on a proposal-stage draft (or apply-intent comment) → delegate apply on the existing branch/PR; implementation pushes clear the approval (repo requires review after changes)
+- [x] All `tasks.md` boxes checked → manager marks the PR ready for review; CI runs
+- [x] Failing checks on a ready PR → delegate fixes to the same branch/PR; comments/`CHANGES_REQUESTED` → delegate revisions
+- [x] On proposal-stage approval: update the change's `proposal.md` `## Approval` section (`status: accepted`, `accepted-by: <login>`, `date: YYYY-MM-DD`) and commit to the branch
+- [x] Unprocessed `APPROVED` on a ready PR → delegate sync & archive (openspec sync + archive); artifacts commit to the branch; never merge
+- [x] After the archive push: wait — the human re-approves and merges, or requests last-minute changes (agent addresses on the same PR)
+- [x] Distinguish approval at proposal stage (→ apply) vs ready stage (→ sync & archive)
+- [x] Update `src/test/manager.test.ts`
 
 ## 4. Evidence gate — PR-state fields and CI status
 
-- [ ] `src/evidence.ts`: add PR `isDraft` and CI check status (statusCheckRollup on the head commit); drop `agent-status:` tag reads
-- [ ] Gate fires on check-status changes; agent-produced transitions (draft→ready, approval dismissal from the agent's own push) never fire
-- [ ] Extend `src/test/evidence-gating.test.ts` and harness fixtures
+- [x] `src/evidence.ts`: add PR `isDraft` and CI check status (statusCheckRollup on the head commit); drop `agent-status:` tag reads
+- [x] Gate fires on check-status changes; agent-produced transitions (draft→ready, approval dismissal from the agent's own push) never fire
+- [x] Extend `src/test/evidence-gating.test.ts` and harness fixtures
 
 ## 5. Rejection path
 
-- [ ] PR closed without merge → record + wait; never reopen or re-delegate (manager prompt, guard, tests)
+- [x] PR closed without merge → record + wait; never reopen or re-delegate (manager prompt, guard, tests)
 
 ## 6. SSH-signed commits via the signing proxy
 

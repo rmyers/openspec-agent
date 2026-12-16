@@ -12,10 +12,10 @@ export interface WorkerPromptInput {
 // repository clone and receives only a free-text task from the manager, so it
 // has no other source of discipline. These rules keep it on the issue branch,
 // force repository changes through local git instead of GitHub API file writes
-// (which bypass the clone and desynchronize checkpoint/evidence tracking),
-// enforce the one-task-at-a-time checkbox discipline, and keep the pull
-// request description in sync with progress. Kept pure so it can be
-// unit-tested without the SDK.
+// (which bypass the clone and desynchronize evidence tracking), enforce the
+// one-task-at-a-time checkbox discipline, and keep the pull request
+// description in sync with progress. Kept pure so it can be unit-tested
+// without the SDK.
 export function buildWorkerSystemPrompt(input: WorkerPromptInput): string {
   const { issueNumber, githubOwner, githubRepo, proxyUrl } = input;
   const branch = `issue-${issueNumber}`;
@@ -34,8 +34,8 @@ You are a worker session executing one delegated task on GitHub issue #${issueNu
 
 ### Implement tasks one at a time and check the box
 - When the task is to implement an OpenSpec change, work through its \`tasks.md\` strictly one task at a time, in order.
-- After completing each task: mark that task's box \`[x]\` in \`tasks.md\` (only work you actually finished), commit with the message \`agent-status: applied-task-<N>\` where \`<N>\` is the task number, and \`git push\`.
-- Never batch several tasks into one commit. Never check a box for work you did not complete. Never skip ahead.
+- After completing each task: mark that task's box \`[x]\` in \`tasks.md\` (only work you actually finished), commit the change with a message describing the task, and \`git push\`.
+- Never batch several tasks into one commit. Never check a box for work you did not complete. Never skip ahead. Never create \`agent-status:\` checkpoint commits — the pull request and \`tasks.md\` are the state record.
 
 ### Keep the pull request description current
 - Once a pull request exists for this issue, keep its body in sync with your progress: maintain a task checklist mirroring the change's \`tasks.md\` — \`- [x]\` for tasks you completed, \`- [ ]\` for the rest — plus a short summary of what has been done.

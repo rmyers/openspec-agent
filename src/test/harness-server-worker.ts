@@ -33,7 +33,12 @@ export interface FakePullRequest {
   number: number;
   state: string;
   merged: boolean;
+  isDraft?: boolean;
   reviewDecision: string | null;
+  // CI check status of the PR head (GitHub StatusState) or null/undefined
+  // when the head has no checks. Reshaped into the commits connection the
+  // evidence parser expects.
+  checkStatus?: string | null;
   headRefName: string;
   headRefOid: string;
   comments: FakePullRequestComment[];
@@ -295,6 +300,11 @@ function buildGraphQlEvidence(): unknown {
       nodes: (pr.reviewThreads ?? []).map((thread) => ({
         comments: { nodes: thread.comments ?? [] },
       })),
+    },
+    commits: {
+      nodes: pr.checkStatus
+        ? [{ commit: { statusCheckRollup: { state: pr.checkStatus } } }]
+        : [],
     },
   }));
   return {
