@@ -56,6 +56,20 @@ describe("seedMemoryFile", () => {
     assert.strictEqual(created, true);
     assert.ok(existsSync(path));
   });
+
+  it("seeds the split comment and review-decision fields", () => {
+    const dir = tempSessionsDir();
+    const path = memoryFilePath(dir);
+
+    seedMemoryFile(path);
+    const content = readFileSync(path, "utf8");
+
+    assert.match(content, /last-processed-issue-comment/);
+    assert.match(content, /last-processed-pr-comment/);
+    assert.match(content, /last-processed-pr-review-comment/);
+    assert.match(content, /last-review-decision/);
+    assert.doesNotMatch(content, /last-processed-comment:/);
+  });
 });
 
 describe("readMemoryFile", () => {

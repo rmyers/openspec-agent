@@ -209,6 +209,21 @@ describe("Manager loop integration", () => {
         /error case in task 2/,
         "the worker task should carry the maintainer feedback"
       );
+      assert.match(
+        workerRequests[0].systemPrompt,
+        /Worker rules for issue #42/,
+        "the worker session must carry the hard rules in its system prompt"
+      );
+      assert.match(
+        workerRequests[0].systemPrompt,
+        /NEVER write repository files through the GitHub API/,
+        "the worker rules must forbid GitHub API file writes"
+      );
+      assert.match(
+        workerRequests[0].systemPrompt,
+        /one task at a time/i,
+        "the worker rules must enforce one-task-at-a-time discipline"
+      );
       assert.deepStrictEqual(
         await harness.postedComments(),
         [],

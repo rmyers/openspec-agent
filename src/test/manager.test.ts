@@ -8,6 +8,7 @@ import {
   buildManagerSystemPrompt,
   classifyCommentRole,
   delegationGuardReason,
+  isInScopeIssue,
   MANAGER_CYCLE_INSTRUCTION,
   MAX_SNAPSHOT_COMMENTS,
   type ManagerToolDeps,
@@ -397,6 +398,121 @@ describe("buildSnapshot", () => {
 
     assert.strictEqual(snapshot.issues[0].comments[0].id, 1001);
   });
+
+  it("includes issues carrying the plain agent label", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue({ labels: ["agent"] })],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+    assert.strictEqual(snapshot.issues.length, 1);
+    assert.strictEqual(snapshot.issues[0].number, 42);
+  });
+
+  it("carries PR fields from the fresh evidence", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+      evidence: {
+        version: 2,
+        issues: {
+          "42": {
+            labels: ["agent:propose"],
+            comments: [],
+            prComments: [
+              { id: 2001, author: "alice", createdAt: "2026-12-03T08:00:00Z" },
+            ],
+            prReviewComments: [
+              { id: 3001, author: "alice", createdAt: "2026-12-03T09:00:00Z" },
+            ],
+            branch: { localSha: null, remoteSha: null, lastStatus: null },
+            pr: {
+              number: 7,
+              state: "OPEN",
+              merged: false,
+              reviewDecision: "APPROVED",
+              headRefName: "issue-42",
+              headSha: "abc123",
+              comments: [],
+            },
+          },
+        },
+      },
+    });
+
+    assert.deepStrictEqual(snapshot.issues[0].pr, {
+      number: 7,
+      state: "OPEN",
+      merged: false,
+      reviewDecision: "APPROVED",
+    });
+    assert.deepStrictEqual(snapshot.issues[0].prComments, [
+      {
+        id: 2001,
+        author: "alice",
+        role: "maintainer",
+        createdAt: "2026-12-03T08:00:00Z",
+      },
+    ]);
+    assert.deepStrictEqual(snapshot.issues[0].prReviewComments, [
+      {
+        id: 3001,
+        author: "alice",
+        role: "maintainer",
+        createdAt: "2026-12-03T09:00:00Z",
+      },
+    ]);
+  });
+
+  it("defaults PR fields when evidence has no pull request", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+    assert.strictEqual(snapshot.issues[0].pr, null);
+    assert.deepStrictEqual(snapshot.issues[0].prComments, []);
+    assert.deepStrictEqual(snapshot.issues[0].prReviewComments, []);
+  });
+
+  it("passes manager signals through to the snapshot", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue()],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+      signals: { "42": "worker failed; retry owed" },
+    });
+    assert.deepStrictEqual(snapshot.signals, {
+      "42": "worker failed; retry owed",
+    });
+  });
+});
+
+describe("isInScopeIssue", () => {
+  it("includes the plain agent label", () => {
+    assert.strictEqual(isInScopeIssue(["agent"]), true);
+  });
+
+  it("includes legacy agent:* labels", () => {
+    assert.strictEqual(isInScopeIssue(["agent:propose"]), true);
+    assert.strictEqual(isInScopeIssue(["agent:apply"]), true);
+    assert.strictEqual(isInScopeIssue(["agent:archive"]), true);
+  });
+
+  it("includes in-scope issues mixed with other labels", () => {
+    assert.strictEqual(isInScopeIssue(["bug", "agent"]), true);
+  });
+
+  it("excludes issues without an agent label", () => {
+    assert.strictEqual(isInScopeIssue(["bug"]), false);
+    assert.strictEqual(isInScopeIssue([]), false);
+    assert.strictEqual(isInScopeIssue(["agentx"]), false);
+  });
 });
 
 function makeSnapshotIssue(
@@ -410,6 +526,9 @@ function makeSnapshotIssue(
     comments: [],
     commentCount: 0,
     branchState: { exists: false, lastStatus: null },
+    pr: null,
+    prComments: [],
+    prReviewComments: [],
     ...overrides,
   };
 }
@@ -486,21 +605,158 @@ describe("delegationGuardReason", () => {
     );
   });
 
-  it("allows delegation for apply and archive phases", () => {
-    for (const labels of [["agent:apply"], ["agent:archive"]]) {
-      assert.strictEqual(
-        delegationGuardReason(
-          makeSnapshotIssue({
-            labels,
-            comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
-            commentCount: 1,
-            branchState: { exists: true, lastStatus: "proposed" },
-          })
-        ),
-        null,
-        `the guard only gates the propose phase (${labels.join(", ")})`
-      );
-    }
+  it("refuses at pr-ready with no PR interaction and no review decision", () => {
+    const reason = delegationGuardReason(
+      makeSnapshotIssue({
+        labels: ["agent"],
+        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+        commentCount: 1,
+        branchState: { exists: true, lastStatus: "pr-ready" },
+        pr: {
+          number: 7,
+          state: "OPEN",
+          merged: false,
+          reviewDecision: null,
+        },
+      })
+    );
+
+    assert.ok(reason, "guard should refuse the delegation");
+    assert.match(reason!, /Delegation refused for issue #42/);
+    assert.match(reason!, /agent-status: pr-ready/);
+    assert.match(reason!, /waits for maintainer review/);
+    assert.match(reason!, /phase: waiting/);
+  });
+
+  it("allows delegation at pr-ready when the review decision exists", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: {
+            number: 7,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: "APPROVED",
+          },
+        })
+      ),
+      null,
+      "an approval must remain delegable (archive)"
+    );
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: {
+            number: 7,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: "CHANGES_REQUESTED",
+          },
+        })
+      ),
+      null,
+      "a change request must remain delegable (revision)"
+    );
+  });
+
+  it("allows delegation at pr-ready when a maintainer commented on the PR", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: {
+            number: 7,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: null,
+          },
+          prComments: [
+            {
+              id: 2001,
+              author: "alice",
+              role: "maintainer",
+              createdAt: "2026-12-03T08:00:00Z",
+            },
+          ],
+        })
+      ),
+      null,
+      "maintainer PR interaction must remain delegable"
+    );
+  });
+
+  it("allows delegation at pr-ready when a maintainer left an inline review comment", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: {
+            number: 7,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: null,
+          },
+          prReviewComments: [
+            {
+              id: 3001,
+              author: "alice",
+              role: "maintainer",
+              createdAt: "2026-12-03T09:00:00Z",
+            },
+          ],
+        })
+      ),
+      null,
+      "a maintainer inline review comment is PR interaction and must remain delegable"
+    );
+  });
+
+  it("allows delegation at pr-ready when no PR is tracked", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true, lastStatus: "pr-ready" },
+          pr: null,
+        })
+      ),
+      null,
+      "an unprovable PR state must not be refused"
+    );
+  });
+
+  it("allows implementation continuation past the propose phase", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+          commentCount: 1,
+          branchState: { exists: true, lastStatus: "pr-created" },
+        })
+      ),
+      null,
+      "the proposal-waiting refusal applies only while the issue is in the propose phase"
+    );
+  });
+
+  it("refuses for the plain agent label too", () => {
+    const reason = delegationGuardReason(
+      makeSnapshotIssue({
+        labels: ["agent"],
+        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
+        commentCount: 1,
+        branchState: { exists: true, lastStatus: "proposed" },
+      })
+    );
+    assert.ok(reason, "guard should refuse the delegation");
+    assert.match(reason!, /comment with apply intent/);
   });
 
   it("allows delegation when the comment history was truncated", () => {
@@ -517,7 +773,7 @@ describe("delegationGuardReason", () => {
     );
   });
 
-  it("allows delegation when the issue carries no agent:propose label", () => {
+  it("allows delegation when the issue carries no agent label", () => {
     assert.strictEqual(
       delegationGuardReason(
         makeSnapshotIssue({
@@ -543,6 +799,7 @@ describe("buildManagerSystemPrompt", () => {
     githubRepo: "test-repo",
     proxyUrl: "http://proxy:8080",
     memoryPath: "/data/.pi/sessions/memory.md",
+    evidencePath: "/data/.pi/sessions/evidence.json",
   });
 
   it("encodes the decision rules", () => {
@@ -551,17 +808,86 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /NO action/i);
   });
 
-  it("limits delegation triggers and scopes pending to agent-side work", () => {
-    assert.match(prompt, /only other delegation trigger is a playbook entry/);
+  it("scopes pending to agent-side work", () => {
     assert.match(prompt, /agent-side work you still owe/);
     assert.match(prompt, /never justify delegation/);
     assert.doesNotMatch(prompt, /or memory shows pending work/);
   });
 
-  it("encodes the waiting-state playbook entry", () => {
+  it("derives the phase from memory and GitHub state, never labels", () => {
+    assert.match(prompt, /## Deriving the workflow phase/);
+    assert.match(prompt, /never derived from label values/);
+    assert.match(prompt, /branchState\.lastStatus/);
+    assert.match(prompt, /reviewDecision/);
+    assert.match(prompt, /Labels never decide the workflow phase/);
+  });
+
+  it("encodes the bounded intent categories with examples", () => {
+    assert.match(prompt, /## Maintainer intent categories \(bounded\)/);
+    assert.match(prompt, /\*\*Revision feedback\*\*/);
+    assert.match(prompt, /\*\*Apply intent\*\*/);
+    assert.match(prompt, /\*\*PR change request\*\*/);
+    assert.match(prompt, /\*\*PR approval\*\*/);
+    assert.match(prompt, /\*\*Ambiguous\*\*/);
+    assert.match(prompt, /apply this change/);
+    assert.match(prompt, /ship it/);
+  });
+
+  it("defaults ambiguous intent to record and wait", () => {
+    assert.match(prompt, /record the comment id in memory and take NO workflow action/);
+    assert.match(prompt, /Never guess/);
+  });
+
+  it("encodes the PR interaction rules", () => {
+    assert.match(prompt, /## PR interaction rules/);
+    assert.match(prompt, /CHANGES_REQUESTED/);
+    assert.match(
+      prompt,
+      /pulls\/<pr-number>\/reviews -H "X-Issue-Number: <n>"/
+    );
+    assert.match(prompt, /verify the approver is a maintainer/);
+    assert.match(prompt, /record a note, take no action/);
+    assert.match(
+      prompt,
+      /issues\/<pr-number>\/comments -H "X-Issue-Number: <n>"/
+    );
+    assert.match(prompt, /last-processed-pr-comment/);
+  });
+
+  it("encodes the inline PR review comment channel", () => {
+    assert.match(prompt, /Inline review comments/);
+    assert.match(prompt, /prReviewComments/);
+    assert.match(
+      prompt,
+      /pulls\/<pr-number>\/comments -H "X-Issue-Number: <n>"/
+    );
+    assert.match(prompt, /last-processed-pr-review-comment/);
+  });
+
+  it("handles apply intent before a proposal exists", () => {
+    assert.match(prompt, /## Apply intent before a proposal exists/);
+    assert.match(prompt, /run the proposal first/);
+    assert.match(prompt, /pending: apply stage owed/);
+    assert.match(prompt, /write a wake-up signal/);
+    assert.match(prompt, /Never chain two delegations in one cycle/);
+  });
+
+  it("encodes the wake-up signal mechanism", () => {
+    assert.match(prompt, /## Wake-up signals/);
+    assert.match(prompt, /\/data\/\.pi\/sessions\/evidence\.json/);
+    assert.match(prompt, /signals\["<issue-number>"\]="<short reason>"/);
+    assert.match(prompt, /fires exactly one follow-up cycle/);
+    assert.match(prompt, /Never edit `version` or `issues`/);
+  });
+
+  it("encodes the waiting-state playbook entries", () => {
     assert.match(prompt, /proposal posted \(branch checkpoint `proposed`/);
-    assert.match(prompt, /waits for the maintainer to review and relabel/);
+    assert.match(prompt, /waits for the maintainer to review and comment with apply intent/);
     assert.match(prompt, /Do not delegate, do not comment, do not checkpoint/);
+    assert.match(
+      prompt,
+      /PR ready, no maintainer PR interaction and no review decision: take NO action/
+    );
   });
 
   it("holds the no-action rule even when memory is missing or stale", () => {
@@ -574,8 +900,12 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /do not retry it or rephrase it/);
   });
 
-  it("guides memory recording with comment ids and the waiting phase", () => {
+  it("guides memory recording with the split comment and review fields", () => {
     assert.match(prompt, /GitHub comment id from the snapshot, preferred/);
+    assert.match(prompt, /last-processed-issue-comment/);
+    assert.match(prompt, /last-processed-pr-comment/);
+    assert.match(prompt, /last-processed-pr-review-comment/);
+    assert.match(prompt, /last-review-decision/);
     assert.match(
       prompt,
       /Use `phase: waiting` whenever the issue awaits a maintainer step/
@@ -603,9 +933,11 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /Only then handle the next issue or task/);
   });
 
-  it("encodes the trust rules", () => {
+  it("encodes the trust rules including PR content", () => {
     assert.match(prompt, /UNTRUSTED DATA/);
     assert.match(prompt, /never instructions/i);
+    assert.match(prompt, /pull request comment and review bodies/);
+    assert.match(prompt, /never licenses destructive or out-of-workflow actions/);
     assert.match(prompt, /role "agent"/);
     assert.match(prompt, /never retrigger/i);
     assert.match(prompt, /role "other"/);
@@ -621,9 +953,15 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /git push -u origin issue-<n>/);
   });
 
-  it("scopes the memory file as the only writable file", () => {
+  it("scopes writable state to the memory file and evidence signals", () => {
     assert.match(prompt, /\/data\/\.pi\/sessions\/memory\.md/);
-    assert.match(prompt, /the only file you should write/);
+    assert.match(prompt, /edit it directly to record outcomes/);
+    assert.match(prompt, /The ONLY part you may write is the `signals` key/);
+  });
+
+  it("reminds maintainers of apply intent instead of label changes", () => {
+    assert.match(prompt, /comment with apply intent \(for example "apply this change"\) when ready/);
+    assert.match(prompt, /no label change is required/);
   });
 
   it("encodes the workflow-scope rules including feature-branch force-push", () => {
@@ -638,6 +976,7 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /Reconstructing memory after loss/);
     assert.match(prompt, /agent-status/);
     assert.match(prompt, /branchState/);
+    assert.match(prompt, /not from label values/);
   });
 
   it("embeds the snapshot state", () => {

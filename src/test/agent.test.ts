@@ -1,5 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { config } from "dotenv";
 import { resolve } from "path";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
@@ -8,6 +12,7 @@ import {
   buildGhApiArgs,
   createAttributionExtensionFactory,
   parseAgentStatusTag,
+  readBranchEvidence,
 } from "../agent.js";
 
 // Load .env file for tests
@@ -194,6 +199,129 @@ describe("parseAgentStatusTag", () => {
 
   it("returns null when the message has no tag", () => {
     assert.strictEqual(parseAgentStatusTag("just a commit message"), null);
+  });
+});
+
+describe("readBranchEvidence", () => {
+  function makeTestRepo(): { repoDir: string; cleanup: () => void } {
+    const root = mkdtempSync(join(tmpdir(), "openspec-agent-branch-"));
+    const repoDir = join(root, "repo");
+    const remoteDir = join(root, "remote.git");
+    mkdirSync(repoDir);
+    const git = (args: string[], cwd: string = repoDir): string =>
+      execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    git(["init", repoDir]);
+    git(["config", "user.name", "test"]);
+    git(["config", "user.email", "test@example.com"]);
+    git(["commit", "--allow-empty", "-m", "init"]);
+    git(["init", "--bare", remoteDir]);
+    git(["remote", "add", "origin", remoteDir]);
+    return { repoDir, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  }
+
+  it("captures local and remote shas plus the latest agent-status tag", () => {
+    const { repoDir, cleanup } = makeTestRepo();
+    try {
+      const current = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+        cwd: repoDir,
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+      }).trim();
+      execFileSync("git", ["checkout", "-b", "issue-42"], { cwd: repoDir, stdio: "pipe" });
+      writeFileSync(join(repoDir, "notes.md"), "issue 42\n", "utf8");
+      execFileSync("git", ["add", "-A"], { cwd: repoDir, stdio: "pipe" });
+      execFileSync("git", ["commit", "-m", "agent-status: proposed"], {
+        cwd: repoDir,
+        stdio: "pipe",
+      });
+      execFileSync("git", ["push", "-u", "origin", "issue-42"], {
+        cwd: repoDir,
+        stdio: "pipe",
+      });
+      execFileSync("git", ["checkout", current], { cwd: repoDir, stdio: "pipe" });
+
+      const expectedSha = execFileSync(
+        "git",
+        ["rev-parse", "refs/heads/issue-42"],
+        { cwd: repoDir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }
+      ).trim();
+
+      const evidence = readBranchEvidence(repoDir, 42);
+      assert.strictEqual(evidence.exists, true);
+      assert.strictEqual(evidence.localSha, expectedSha);
+      assert.strictEqual(evidence.remoteSha, expectedSha);
+      assert.strictEqual(evidence.lastStatus, "proposed");
+      assert.strictEqual(evidence.taskNumber, undefined);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("captures the task number from an applied-task tag", () => {
+    const { repoDir, cleanup } = makeTestRepo();
+    try {
+      execFileSync("git", ["checkout", "-b", "issue-7"], { cwd: repoDir, stdio: "pipe" });
+      writeFileSync(join(repoDir, "notes.md"), "issue 7\n", "utf8");
+      execFileSync("git", ["add", "-A"], { cwd: repoDir, stdio: "pipe" });
+      execFileSync("git", ["commit", "-m", "agent-status: applied-task-3"], {
+        cwd: repoDir,
+        stdio: "pipe",
+      });
+
+      const evidence = readBranchEvidence(repoDir, 7);
+      assert.strictEqual(evidence.lastStatus, "applied-task");
+      assert.strictEqual(evidence.taskNumber, 3);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("falls back to the remote-tracking ref when the local branch is gone", () => {
+    const { repoDir, cleanup } = makeTestRepo();
+    try {
+      const current = execFileSync(
+        "git",
+        ["rev-parse", "--abbrev-ref", "HEAD"],
+        { cwd: repoDir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }
+      ).trim();
+      execFileSync("git", ["checkout", "-b", "issue-42"], { cwd: repoDir, stdio: "pipe" });
+      writeFileSync(join(repoDir, "notes.md"), "issue 42\n", "utf8");
+      execFileSync("git", ["add", "-A"], { cwd: repoDir, stdio: "pipe" });
+      execFileSync("git", ["commit", "-m", "agent-status: pr-ready"], {
+        cwd: repoDir,
+        stdio: "pipe",
+      });
+      execFileSync("git", ["push", "-u", "origin", "issue-42"], {
+        cwd: repoDir,
+        stdio: "pipe",
+      });
+      execFileSync("git", ["checkout", current], { cwd: repoDir, stdio: "pipe" });
+      execFileSync("git", ["branch", "-D", "issue-42"], { cwd: repoDir, stdio: "pipe" });
+
+      const evidence = readBranchEvidence(repoDir, 42);
+      assert.strictEqual(evidence.exists, true);
+      assert.strictEqual(evidence.localSha, null);
+      assert.ok(evidence.remoteSha);
+      assert.strictEqual(evidence.lastStatus, "pr-ready");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("reports missing branches", () => {
+    const { repoDir, cleanup } = makeTestRepo();
+    try {
+      const evidence = readBranchEvidence(repoDir, 99);
+      assert.deepStrictEqual(evidence, {
+        exists: false,
+        localSha: null,
+        remoteSha: null,
+        lastStatus: null,
+        taskNumber: undefined,
+      });
+    } finally {
+      cleanup();
+    }
   });
 });
 

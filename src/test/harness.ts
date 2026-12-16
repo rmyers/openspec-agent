@@ -24,10 +24,30 @@ export interface LlmRequest {
   userPrompt: string;
 }
 
+export interface FakePullRequestComment {
+  databaseId: number;
+  author: { login: string } | null;
+  createdAt: string;
+}
+
+export interface FakePullRequest {
+  number: number;
+  state: string;
+  merged: boolean;
+  reviewDecision: string | null;
+  headRefName: string;
+  headRefOid: string;
+  comments: FakePullRequestComment[];
+  // Inline review comments grouped into threads, mirroring the GraphQL
+  // reviewThreads shape the evidence parser expects.
+  reviewThreads?: Array<{ comments: FakePullRequestComment[] }>;
+}
+
 export interface FakeGithub {
   user: { login: string };
   issues: unknown[];
   comments: Record<number, unknown[]>;
+  pullRequests?: FakePullRequest[];
 }
 
 interface RequestSnapshot {

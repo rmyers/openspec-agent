@@ -23,10 +23,30 @@ export interface LlmRequest {
   bodyKeys?: string[];
 }
 
+export interface FakePullRequestComment {
+  databaseId: number;
+  author: { login: string } | null;
+  createdAt: string;
+}
+
+export interface FakePullRequest {
+  number: number;
+  state: string;
+  merged: boolean;
+  reviewDecision: string | null;
+  headRefName: string;
+  headRefOid: string;
+  comments: FakePullRequestComment[];
+  // Inline review comments grouped into threads, mirroring the GraphQL
+  // reviewThreads shape the evidence parser expects.
+  reviewThreads?: Array<{ comments: FakePullRequestComment[] }>;
+}
+
 export interface FakeGithub {
   user: { login: string };
   issues: unknown[];
   comments: Record<number, unknown[]>;
+  pullRequests?: FakePullRequest[];
 }
 
 interface WorkerState {
@@ -244,6 +264,50 @@ function handleLlm(res: ServerResponse, body: string): void {
   writeStreamResponse(res, model, assistantMessageFor(turn));
 }
 
+// buildGraphQlEvidence serves the evidence fixture derived from harness state:
+// REST-style issue and comment fixtures and PR fixtures (conversation comments
+// plus inline review threads) are reshaped into the GraphQL node/connection
+// shape the agent's evidence parser expects.
+function buildGraphQlEvidence(): unknown {
+  const issues = (state.github.issues as Array<Record<string, unknown>>).map(
+    (issue) => {
+      const number = Number(issue.number ?? 0);
+      const comments = (state.github.comments[number] ?? []) as Array<
+        Record<string, unknown>
+      >;
+      return {
+        number,
+        labels: { nodes: issue.labels ?? [] },
+        comments: {
+          nodes: comments.map((comment) => ({
+            databaseId: comment.id,
+            author: comment.user ?? null,
+            createdAt: comment.created_at,
+          })),
+        },
+      };
+    }
+  );
+  const pullRequests = (state.github.pullRequests ?? []).map((pr) => ({
+    ...pr,
+    comments: { nodes: pr.comments ?? [] },
+    reviewThreads: {
+      nodes: (pr.reviewThreads ?? []).map((thread) => ({
+        comments: { nodes: thread.comments ?? [] },
+      })),
+    },
+  }));
+  return {
+    data: {
+      repository: {
+        issues: { nodes: issues },
+        pullRequests: { nodes: pullRequests },
+        refs: { nodes: [] },
+      },
+    },
+  };
+}
+
 function handleGithub(
   method: string,
   path: string,
@@ -262,6 +326,10 @@ function handleGithub(
 
   if (method === "GET" && path === "/user") {
     sendJson(res, 200, state.github.user);
+    return;
+  }
+  if (method === "POST" && path === "/graphql") {
+    sendJson(res, 200, buildGraphQlEvidence());
     return;
   }
   const commentsMatch = path.match(

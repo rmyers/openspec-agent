@@ -16,6 +16,7 @@ import {
   createDelegateTool,
   createManagerSystemPromptExtension,
   delegationGuardReason,
+  isInScopeIssue,
   MANAGER_CYCLE_INSTRUCTION,
   resolveManagerModelName,
   type BranchState,
@@ -24,6 +25,21 @@ import {
   type WorkerSession,
 } from "./manager.js";
 import { memoryFilePath, readMemoryFile, seedMemoryFile } from "./memory.js";
+import {
+  buildEvidenceQuery,
+  evaluateGate,
+  evidenceFilePath,
+  mergeBranchEvidence,
+  parseEvidenceResponse,
+  readEvidenceFile,
+  writeEvidenceFile,
+  type Evidence,
+  type LocalBranchEvidence,
+} from "./evidence.js";
+import {
+  buildWorkerSystemPrompt,
+  createWorkerSystemPromptExtension,
+} from "./worker.js";
 
 export interface Issue {
   number: number;
@@ -156,6 +172,58 @@ export function parseAgentStatusTag(commitMessage: string): StateInfo | null {
   return { status, taskNumber };
 }
 
+// readBranchEvidence reads an issue branch's local and remote shas plus the
+// latest agent-status checkpoint from the repository clone. The local branch
+// takes precedence for the checkpoint; the remote-tracking ref is the fallback
+// so state survives on a fresh clone. Kept as a plain function so it can be
+// unit-tested against a throwaway repository.
+export function readBranchEvidence(
+  repoPath: string,
+  issueNumber: number
+): LocalBranchEvidence {
+  const branchName = `issue-${issueNumber}`;
+  const git = (command: string): string | null => {
+    try {
+      return execSync(`git ${command}`, {
+        cwd: repoPath,
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+      }).trim();
+    } catch {
+      return null;
+    }
+  };
+
+  const localSubject = git(`log -1 --format=%s ${branchName}`);
+  const remoteSubject =
+    localSubject === null
+      ? git(`log -1 --format=%s origin/${branchName}`)
+      : null;
+  const subject = localSubject ?? remoteSubject;
+
+  let lastStatus: AgentStatus | null = null;
+  let taskNumber: number | undefined;
+  if (subject !== null) {
+    const state = parseAgentStatusTag(subject);
+    if (state) {
+      lastStatus = state.status;
+      taskNumber = state.taskNumber;
+    }
+  }
+
+  const localSha =
+    localSubject === null ? null : git(`rev-parse refs/heads/${branchName}`);
+  const remoteSha = git(`rev-parse refs/remotes/origin/${branchName}`);
+
+  return {
+    exists: localSha !== null || remoteSha !== null,
+    localSha,
+    remoteSha,
+    lastStatus,
+    taskNumber,
+  };
+}
+
 export class Agent {
   private config: AgentConfig;
   private running = false;
@@ -183,45 +251,101 @@ export class Agent {
     this.running = false;
   }
 
+  // pollOnce runs one evidence-gated cycle: collect minimal evidence, diff it
+  // against the persisted file, and run the manager LLM cycle only when the
+  // gate fires. The observed evidence is written before the manager cycle so
+  // manager-written wake-up signals persist until the next poll's rewrite.
   private async pollOnce(): Promise<void> {
-    const issues = await this.fetchIssues();
-    const filteredIssues = this.filterByMaintainer(issues);
     const agentLogin = await this.resolveAgentLogin();
+    const { evidence: fresh, branches } = this.collectEvidence();
+    const evidencePath = evidenceFilePath(this.config.sessionsDir);
+    const previous = readEvidenceFile(evidencePath);
+    const decision = evaluateGate(previous, fresh, {
+      maintainers: this.config.maintainers,
+      agentLogin,
+    });
+
+    if (!decision.fire) {
+      console.log(
+        `Poll skipped: evidence gate found no new input (${Object.keys(fresh.issues).length} in-scope issue(s))`
+      );
+      writeEvidenceFile(evidencePath, fresh);
+      return;
+    }
+
+    console.log(`Poll fired: ${decision.reasons.join("; ")}`);
+    const issues = await this.fetchIssues();
     const path = memoryFilePath(this.config.sessionsDir);
     seedMemoryFile(path);
     const memory = readMemoryFile(path);
     const branchStates: Record<number, BranchState> = {};
-    for (const issue of filteredIssues) {
-      if (issue.labels.some((label) => label.startsWith("agent:"))) {
-        branchStates[issue.number] = this.readBranchState(issue.number);
+    for (const issue of issues) {
+      if (isInScopeIssue(issue.labels)) {
+        const local = branches[issue.number];
+        branchStates[issue.number] = local
+          ? {
+              exists: local.exists,
+              lastStatus: local.lastStatus,
+              taskNumber: local.taskNumber,
+            }
+          : this.readBranchState(issue.number);
       }
     }
-    await this.runManagerCycle(filteredIssues, agentLogin, memory, branchStates);
+    const snapshot = buildSnapshot({
+      issues,
+      maintainers: this.config.maintainers,
+      agentLogin,
+      memory,
+      branchStates,
+      signals: previous?.signals,
+      evidence: fresh,
+    });
+    writeEvidenceFile(evidencePath, fresh);
+    await this.runManagerCycle(snapshot);
+  }
+
+  // collectEvidence fetches the minimal GraphQL evidence for one poll and
+  // merges in the local git branch evidence (shas and agent-status tags).
+  // It also returns the per-issue branch records so callers can build branch
+  // states without re-reading git for the same branches.
+  private collectEvidence(): {
+    evidence: Evidence;
+    branches: Record<number, LocalBranchEvidence>;
+  } {
+    const response = JSON.parse(
+      this.ghApi("/graphql", {
+        method: "POST",
+        input: {
+          query: buildEvidenceQuery(),
+          variables: {
+            owner: this.config.githubOwner,
+            name: this.config.githubRepo,
+          },
+        },
+      })
+    ) as unknown;
+    const evidence = parseEvidenceResponse(response);
+    const branches: Record<number, LocalBranchEvidence> = {};
+    for (const key of Object.keys(evidence.issues)) {
+      const issueNumber = Number(key);
+      branches[issueNumber] = readBranchEvidence(
+        this.config.repoPath,
+        issueNumber
+      );
+    }
+    return { evidence: mergeBranchEvidence(evidence, branches), branches };
   }
 
   // readBranchState reports whether an issue branch exists and its latest
   // agent-status checkpoint, so the manager can reconstruct memory after loss
   // without running git itself.
   private readBranchState(issueNumber: number): BranchState {
-    const branchName = `issue-${issueNumber}`;
-    for (const ref of [branchName, `origin/${branchName}`]) {
-      try {
-        const output = execSync(`git log -1 --format=%s ${ref}`, {
-          cwd: this.config.repoPath,
-          encoding: "utf8",
-          stdio: ["pipe", "pipe", "pipe"],
-        });
-        const state = parseAgentStatusTag(output);
-        return {
-          exists: true,
-          lastStatus: state ? state.status : null,
-          taskNumber: state?.taskNumber,
-        };
-      } catch {
-        // Try the next ref.
-      }
-    }
-    return { exists: false, lastStatus: null };
+    const evidence = readBranchEvidence(this.config.repoPath, issueNumber);
+    return {
+      exists: evidence.exists,
+      lastStatus: evidence.lastStatus,
+      taskNumber: evidence.taskNumber,
+    };
   }
 
   // resolveAgentLogin fetches the agent's own GitHub account once per process
@@ -238,25 +362,14 @@ export class Agent {
   // runManagerCycle starts a fresh manager session for one poll cycle: it
   // receives the snapshot as its system prompt and decides per issue whether
   // to delegate work, wait, or record only.
-  private async runManagerCycle(
-    issues: Issue[],
-    agentLogin: string,
-    memory: string | null,
-    branchStates: Record<number, BranchState>
-  ): Promise<void> {
-    const snapshot = buildSnapshot({
-      issues,
-      maintainers: this.config.maintainers,
-      agentLogin,
-      memory,
-      branchStates,
-    });
+  private async runManagerCycle(snapshot: ManagerSnapshot): Promise<void> {
     const systemPrompt = buildManagerSystemPrompt({
       snapshot,
       githubOwner: this.config.githubOwner,
       githubRepo: this.config.githubRepo,
       proxyUrl: this.config.proxyUrl,
       memoryPath: resolve(memoryFilePath(this.config.sessionsDir)),
+      evidencePath: resolve(evidenceFilePath(this.config.sessionsDir)),
     });
 
     const { runtime, managerModel } = await this.createModelRuntime();
@@ -310,8 +423,8 @@ export class Agent {
   }
 
   // createWorkerSession builds the per-issue worker session the manager
-  // delegates to: main model, persistent session directory, and issue
-  // attribution on provider requests.
+  // delegates to: main model, persistent session directory, issue attribution
+  // on provider requests, and the worker system prompt carrying the hard rules.
   private async createWorkerSession(issueNumber: number): Promise<WorkerSession> {
     const sessionDir = join(this.config.sessionsDir, String(issueNumber));
     if (!existsSync(sessionDir)) {
@@ -319,8 +432,7 @@ export class Agent {
     }
     const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
     const { runtime, model } = await this.createModelRuntime();
-    const resourceLoader =
-      await this.createIssueAttributionResourceLoader(issueNumber);
+    const resourceLoader = await this.createWorkerResourceLoader(issueNumber);
     const { session } = await createAgentSession({
       cwd: this.config.repoPath,
       sessionManager,
@@ -374,7 +486,7 @@ export class Agent {
         labels: item.labels.map((label) => label.name),
         comments: [],
       };
-      if (issue.labels.some((label) => label.startsWith("agent:"))) {
+      if (isInScopeIssue(issue.labels)) {
         issue.comments = this.fetchComments(issue.number);
       }
       issues.push(issue);
@@ -397,22 +509,6 @@ export class Agent {
     }));
   }
 
-  private filterByMaintainer(issues: Issue[]): Issue[] {
-    return issues.filter((issue) => {
-      // Check if any comment is from a maintainer
-      const hasMaintainerComment = issue.comments.some((comment) =>
-        this.isMaintainer(comment.author)
-      );
-
-      // Also check if the issue itself has agent labels (for initial labeling)
-      const hasAgentLabel = issue.labels.some((label) =>
-        label.startsWith("agent:")
-      );
-
-      return hasMaintainerComment || hasAgentLabel;
-    });
-  }
-
   private isMaintainer(author: string): boolean {
     return this.config.maintainers.includes(author);
   }
@@ -433,15 +529,27 @@ export class Agent {
     return createAttributionExtensionFactory(issueNumber);
   }
 
-  // Creates a resource loader carrying the issue-attribution extension so the
-  // proxy can attribute this session's requests to the issue.
-  private async createIssueAttributionResourceLoader(
+  // createWorkerResourceLoader builds the worker session's resource loader:
+  // the issue-attribution extension (so the proxy can attribute requests to
+  // the issue) plus the worker system-prompt extension (so the worker always
+  // carries the branch, local-git-only, one-task-at-a-time, and trust rules
+  // regardless of what the manager's task prompt says).
+  private async createWorkerResourceLoader(
     issueNumber: number
   ): Promise<DefaultResourceLoader> {
+    const workerRules = buildWorkerSystemPrompt({
+      issueNumber,
+      githubOwner: this.config.githubOwner,
+      githubRepo: this.config.githubRepo,
+      proxyUrl: this.config.proxyUrl,
+    });
     const loader = new DefaultResourceLoader({
       cwd: this.config.repoPath,
       agentDir: getAgentDir(),
-      extensionFactories: [this.createIssueAttributionExtension(issueNumber)],
+      extensionFactories: [
+        this.createIssueAttributionExtension(issueNumber),
+        createWorkerSystemPromptExtension(workerRules),
+      ],
     });
     await loader.reload();
     return loader;

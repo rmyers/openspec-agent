@@ -16,11 +16,18 @@ fields:
 
 - phase: propose | apply | archive | waiting | none
 - labels: the issue's current agent labels, comma-separated
-- last-processed-comment: GitHub comment id (preferred) or timestamp of the
-  newest maintainer comment already processed, or "none"
+- last-processed-issue-comment: GitHub comment id (preferred) or timestamp of
+  the newest maintainer issue comment already processed, or "none"
+- last-processed-pr-comment: GitHub comment id (preferred) or timestamp of the
+  newest maintainer pull request comment already processed, or "none"
+- last-processed-pr-review-comment: GitHub comment id (preferred) or timestamp
+  of the newest maintainer inline pull request review comment already processed,
+  or "none"
+- last-review-decision: APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | none
+  — the pull request review decision already processed for this issue
 - pending: agent-side work awaiting completion (a failed checkpoint, an
-  unfinished retry), or "none" — maintainer-side steps such as review or
-  label changes are never pending and never justify delegating work
+  unfinished retry), or "none" — maintainer-side steps such as review are
+  never pending and never justify delegating work
 - last-error: the most recent worker error for this issue, or "none"
 - notes: free-form observations (inconsistencies, reconstruction markers)
 
