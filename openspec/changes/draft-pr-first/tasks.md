@@ -17,6 +17,7 @@
 - [ ] Unprocessed `APPROVED` review on a proposal-stage draft (or apply-intent comment) → delegate apply on the existing branch/PR; implementation pushes clear the approval (repo requires review after changes)
 - [ ] All `tasks.md` boxes checked → manager marks the PR ready for review; CI runs
 - [ ] Failing checks on a ready PR → delegate fixes to the same branch/PR; comments/`CHANGES_REQUESTED` → delegate revisions
+- [ ] On proposal-stage approval: update the change's `proposal.md` `## Approval` section (`status: accepted`, `accepted-by: <login>`, `date: YYYY-MM-DD`) and commit to the branch
 - [ ] Unprocessed `APPROVED` on a ready PR → delegate sync & archive (openspec sync + archive); artifacts commit to the branch; never merge
 - [ ] After the archive push: wait — the human re-approves and merges, or requests last-minute changes (agent addresses on the same PR)
 - [ ] Distinguish approval at proposal stage (→ apply) vs ready stage (→ sync & archive)

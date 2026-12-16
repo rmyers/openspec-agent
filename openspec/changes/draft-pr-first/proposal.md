@@ -14,6 +14,7 @@ The propose phase ends with a comment on the issue while the OpenSpec change art
 - Workflow state is derived from **PR state** — draft vs ready, review decision, CI check status, merged flag — plus `tasks.md` checkboxes and manager memory. The `agent-status:` checkpoint commits are removed; the PR is the state record.
 - The repository requires review after changes: every push clears the approval that authorized the previous transition, so approvals are consumed by the stage they trigger. An `APPROVED` review on a proposal-stage draft is apply intent; an `APPROVED` review after the PR is marked ready for review triggers sync & archive.
 - When apply tasks complete, the manager marks the PR **ready for review**; CI runs and the agent addresses failures. After sync & archive commits land, the human re-approves and merges whenever they like — or requests last-minute changes; the agent never merges.
+- Proposal approval is recorded in the change's own `proposal.md`: an `## Approval` section (required by the repo's OpenSpec config rules) starts at `status: proposed`; when a maintainer approves the draft PR, the agent updates it to `status: accepted` with `accepted-by: <login>` and the approval date, and commits it to the branch.
 - A maintainer who closes the draft PR without merging ends the workflow for that issue: record and wait; the agent never reopens or re-delegates.
 - Every commit the agent creates — proposal artifacts and implementation — is **SSH-signed**. The private signing key lives only in the proxy container, delivered as a Docker Compose secret; the agent container gets a small `git-sign-proxy` client that git invokes as its signing program (`gpg.format=ssh`). The client forwards `{namespace, payload}` over a Unix socket to the Go proxy, which holds the key, signs, and returns the armored signature. Signing is fail-closed: if the proxy is unreachable or errors, the commit is not created.
 
@@ -44,8 +45,12 @@ The propose phase ends with a comment on the issue while the OpenSpec change art
 ## Out of Scope
 
 - Slash-command intents on the PR — natural-language classification stays.
-- GitHub App / checks-based flow, auto-merge, branch-protection changes.
+- GitHub App / checks-based flow, auto-merge (the require-review-after-changes branch-protection setting is a documented prerequisite, not automated).
 - Merge automation — the human merges after re-approval; the agent never merges.
 - Backfill tooling for issues already in the propose phase (they complete under the current flow or get a PR on first feedback).
 - Key rotation, multiple signing keys, or GPG (`gpg.format=pgp`) signing — one static SSH key per deployment.
 - ssh-agent sidecar or SSH agent forwarding — the explicit Unix-socket signing protocol replaces them.
+
+## Approval
+
+- status: proposed

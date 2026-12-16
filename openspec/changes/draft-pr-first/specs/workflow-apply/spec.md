@@ -55,6 +55,18 @@ The agent SHALL treat failing CI checks on a ready-for-review pull request as fe
 - **WHEN** the manager evaluates issue #42
 - **THEN** it delegates implementation fixes on the same branch and PR — never a second PR
 
+### Requirement: Record proposal approval in the change artifacts
+The agent SHALL record a maintainer's approval of a proposal-stage draft PR in the change's `proposal.md` under an `## Approval` section and commit the update to the issue branch. The section SHALL start at `status: proposed` and, upon approval, SHALL record `status: accepted`, the approver's login, and the approval date.
+
+#### Scenario: Approval recorded with author and date
+- **GIVEN** a maintainer submits an `APPROVED` review on the draft PR for issue #42
+- **WHEN** the agent processes the approval as apply intent
+- **THEN** it updates `proposal.md`'s `## Approval` section to `status: accepted`, `accepted-by: <login>`, and the approval date, and commits it to branch `issue-42`
+
+#### Scenario: Proposal starts unaccepted
+- **WHEN** the proposal artifacts are created
+- **THEN** `proposal.md` carries an `## Approval` section with `status: proposed` and no approver
+
 ## MODIFIED Requirements
 
 ### Requirement: Watch for maintainer feedback during review

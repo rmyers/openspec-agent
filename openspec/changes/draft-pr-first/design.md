@@ -116,6 +116,7 @@ Derive workflow state from PR state; remove `agent-status:` checkpoint commits e
 6. **Resume safety**: memory.md (fine-grained) + PR state + `tasks.md` checkboxes replace branch tags; reconstruction after memory loss reads PR state, `tasks.md`, and comment history.
 7. **Guards**: waiting states become PR-state-provable — a draft PR with proposal artifacts and no unprocessed maintainer input; a ready PR with green CI and no PR interaction. A ready PR with failing CI is delegable, not a waiting state.
 8. **Evidence**: the gate adds PR draft flag and CI check status, drops tag reads; check-status changes fire the cycle, while agent-produced transitions (draft→ready, approval dismissal from its own push) never do.
+9. **Approval record**: when a proposal-stage approval starts apply, the manager updates the change's `proposal.md` — `## Approval` section: `status: accepted`, `accepted-by: <login>`, `date: YYYY-MM-DD` — and commits it to the branch, so the artifact carries the audit trail inside the PR diff. The repo's OpenSpec config (`openspec/config.yaml`, `rules.proposal`) requires the section on every proposal, starting at `status: proposed`.
 
 ### Consequences (addendum)
 
@@ -124,6 +125,7 @@ Derive workflow state from PR state; remove `agent-status:` checkpoint commits e
 - **evidence-gating**: evidence adds `isDraft` + check status; the gate fires on check-status changes.
 - **workflow-archive**: archive = sync + archive commits on the branch; no merge; human merges after re-approval.
 - **agent-memory**: reconstruction sources updated.
+- **Config**: `openspec/config.yaml` gains a `rules.proposal` entry requiring the `## Approval` section on every proposal.
 - **Docs**: `docs/architecture.md` state machine, state-tracking, resume-safety, and evidence-gate sections rewritten.
 
 ## Addendum: SSH-signed commits via the proxy
