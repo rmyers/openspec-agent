@@ -48,8 +48,8 @@
 
 ## 8. Docs and changelog
 
-- [ ] Update `docs/architecture.md`: workflow state machine diagram, waiting-state paragraph, state-tracking section (#2), resume safety, evidence-gate fields, the signing flow, and container hardening (non-root users, startup permission guards)
-- [ ] On release: move the draft-pr-first entry in `CHANGELOG.md` from Unreleased to a new CalVer version; bump `package.json`
+- [x] Update `docs/architecture.md`: workflow state machine diagram, waiting-state paragraph, state-tracking section (#2), resume safety, evidence-gate fields, the signing flow, and container hardening (non-root users, startup permission guards)
+- [x] On release: move the draft-pr-first entry in `CHANGELOG.md` from Unreleased to a new CalVer version; bump `package.json`
 
 ## 9. Verify
 
