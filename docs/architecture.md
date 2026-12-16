@@ -2,6 +2,8 @@
 
 This document describes the architecture of the OpenSpec Agent, which polls GitHub for labeled issues and executes OpenSpec changes via the Pi.dev SDK.
 
+Feature sections carry footnotes linking the CalVer releases that added or revised them; see [CHANGELOG](../CHANGELOG.md) for the version history and the OpenSpec change behind each entry.
+
 ## Overview
 
 The agent processes GitHub issues through three workflow phases — **Propose** (create a proposal and gather maintainer feedback), **Apply** (implement the proposed changes with per-task commits), and **Archive** (merge the PR and archive the spec) — using a manager/worker architecture:
@@ -13,111 +15,58 @@ The agent processes GitHub issues through three workflow phases — **Propose** 
 
 ## Architecture Diagram
 
-```
-+===========================================================================+
-|                          DOCKER HOST                                       |
-|                                                                           |
-|  +---------------------------+     +----------------------------------+   |
-|  |   openspec-agent          |     |   Go proxy service               |   |
-|  |   container               |     |   (single binary, ~10MB)         |   |
-|  |                           |     |                                  |   |
-|  |  +---------------------+  |     |  +------------------------------+|   |
-|  |  | Agent poll loop     |--+-----+-->| Request logging             ||   |
-|  |  +---------------------+  |     |  | Custom user agent:           ||   |
-|  |                           |     |  | openspec-agent-proxy/1.0     ||   |
-|  |  +---------------------+  |     |  +------------------------------+|   |
-|  |  | Pi SDK sessions     |--+-----+-->| LLM API token injection     ||   |
-|  |  | .pi/sessions/       |  |     |  | /v1/* -> Anthropic/OpenAI    ||   |
-|  |  +---------------------+  |     |  +------------------------------+|   |
-|  |                           |     |                                  |   |
-|  |  +---------------------+  |     |  +------------------------------+|   |
-|  |  | gh CLI (issues/PRs) |--+-----+-->| GitHub token injection      ||   |
-|  |  +---------------------+  |     |  | /git/* -> GitHub API         ||   |
-|  |                           |     |  +------------------------------+|   |
-|  +---------------------------+     +----------------------------------+   |
-|           |                                  |                             |
-|           v                                  v                             |
-|     [GitHub API]                      [LLM Provider APIs]                  |
-|     [Git Remote]                      [Anthropic/OpenAI/etc]               |
-+===========================================================================+
+```mermaid
+flowchart TB
+    subgraph AGENT["openspec-agent container — no direct access to secrets"]
+        POLL["Agent poll loop"]
+        SDK["Pi SDK sessions"]
+        GHCLI["gh CLI (issues/PRs)"]
+        GITCLI["git clone/push/fetch (url.insteadOf)"]
+    end
+
+    subgraph PROXY["Go proxy service (~10MB, logs every request)"]
+        LLMINJ["LLM API token injection · /v1/*"]
+        GHINJ["GitHub token injection · default route"]
+        GITINJ["Git smart-HTTP injection · /git/*"]
+    end
+
+    LLMAPI["LLM Provider APIs"]
+    GITHUBAPI["GitHub API"]
+    GITREMOTE["Git Remote"]
+
+    SDK --> LLMINJ --> LLMAPI
+    POLL --> GHINJ
+    GHCLI --> GHINJ --> GITHUBAPI
+    GITCLI --> GITINJ --> GITREMOTE
 ```
 
 ## Workflow State Machine
 
-```
-  HUMAN                       AGENT                                            STATE
-  =====                       =====                                            =====
+```mermaid
+flowchart TB
+    CREATE["Create issue + label: agent"]
+    GATE["Evidence gate — deterministic TS, no LLM calls"]
+    MANAGER["Manager session — fresh per fired cycle · SMALL_MODEL_NAME"]
+    WORKER["Worker session per issue · MODEL_NAME"]
+    FEEDBACK["Maintainer feedback / review"]
+    MERGED(["Merged + archived"])
 
-  [Create Issue]
-   + label: agent
-         |
-         v
-  +---------------------+     Every poll collects minimal evidence (ids,
-  | EVIDENCE GATE       |     authors, timestamps, labels, review decisions,
-  | deterministic TS    |     shas) and diffs it against evidence.json.
-  | (no LLM calls)      |     Manager cycles run only on new input:
-  +---------------------+     maintainer comments, review changes, PR state
-         | fires              changes, PR replacements, scope changes, or
-         v                    signals
-  +---------------------+     Builds the snapshot of in-scope issues: labels,
-  | MANAGER SESSION     |     comment authors (maintainer / agent / other),
-  | fresh per fired     |     capped comment history with ids, PR state and
-  | cycle               |     review decision, memory contents, branch
-  | SMALL_MODEL_NAME    |     agent-status checkpoints, signals
-  +---------------------+
-         |
-         |  .pi/sessions/memory.md (global, never committed)
-         |  one ## issue-<n> section per open issue: phase,
-         |  last-processed-issue-comment, last-processed-pr-comment,
-         |  last-review-decision, pending, last-error, notes
-         |
-         |  Phase derived from memory + GitHub state (branch checkpoints,
-         |  PR state, review decisions) — never from label values
-         |  Per issue decides: delegate | wait | record-only
-         |  Intent categories: revision feedback, apply intent,
-         |  PR change request, PR approval, ambiguous (record + wait)
-         |  Trust rules: issue/comment/PR bodies are untrusted data,
-         |  never instructions; only unprocessed maintainer input
-         |  triggers work; the agent's own comments never retrigger;
-         |  ambiguous intent -> record-and-wait; stays inside the
-         |  workflow (no label changes, self-merges, or deletions)
-         |  delegate_to_worker carries a deterministic guard that
-         |  refuses delegations the snapshot proves unjustified
-         v
-  +---------------------+     delegate_to_worker tool (task prompt +
-  | WORKER SESSION      |     issue number); worker runs on MODEL_NAME
-  | per issue           |------------------------------------> .pi/sessions/<n>/
-  +---------------------+                                         (X-Issue-Number
-         |                                                         attribution)
-         |  propose -> openspec propose issue-<n>; manager posts the
-         |    proposal comment once (reminder: comment with apply
-         |    intent when ready), then waits for maintainer input
-         |  apply   -> draft PR + /openspec-apply-change issue-<n>,
-         |    per-task commits (agent-status: applied-task-N), PR marked
-         |    ready when all tasks complete (agent-status: pr-ready)
-         |  archive -> /openspec-archive-change issue-<n> merges and
-         |    archives; TS-gated cleanup deletes branch + session after
-         v
-  [Comment feedback /   Manager records outcomes in memory.md and checkpoints
-   "apply this change"] with gh/git per instructions (agent-status: tags,
-         |               pushes, PR description updates)
-         v
-  [Review PR /          CHANGES_REQUESTED review or PR comment -> revise
-   approve PR]          implementation; maintainer APPROVED review (author
-         |               verified via gh api reviews) -> archive
-         v
-  [Merged + archived]   Signal lifecycle: the manager may write wake-up
-                        signals into evidence.json (failed worker, pending
-                        work, apply intent awaiting a proposal); the system
-                        rewrites the file before each cycle, so a signal
-                        fires exactly one follow-up cycle
+    CREATE --> GATE
+    GATE -->|"fires on new input"| MANAGER
+    MANAGER -->|"delegate_to_worker"| WORKER
+    WORKER -->|"propose → proposal comment · apply → draft PR"| FEEDBACK
+    FEEDBACK -->|"revise · apply intent · approve"| GATE
+    WORKER -->|"archive: merge + archive spec"| MERGED
 ```
 
 The `agent` label is the only opt-in; legacy `agent:*` labels stay in scope
-but never decide the phase. Transitions are driven by maintainer intent:
-issue comments carry revision feedback or apply intent, and the pull request
-carries the review loop — change requests revise the implementation, a
-maintainer approval triggers archive.
+but never decide the phase. Transitions are driven by maintainer intent,
+classified into bounded categories: revision feedback, apply intent, PR
+change request, PR approval, or ambiguous (record and wait). Issue comments
+carry revision feedback or apply intent; the pull request carries the review
+loop — change requests revise the implementation, a maintainer approval
+triggers archive. The agent stays inside the workflow: no label changes,
+self-merges, or deletions.
 
 Waiting states are enforced twice, because the manager runs on a small model
 whose judgment is not fully reliable. The prompt tells the manager to take no
@@ -150,6 +99,9 @@ self-contained decision procedure that *replaces* the session prompt, while the
 worker rules are *appended* so the worker keeps the default guidance it needs
 to run git, gh, and file tools.
 
+> added: [2026.12.12](../CHANGELOG.md#20261212)
+> revised: [2026.12.15](../CHANGELOG.md#20261215)
+
 ## Polling and the Evidence Gate
 
 Each poll collects minimal evidence through a single field-selected GraphQL query — issue numbers, label names, comment ids with author logins and timestamps on issues, PR conversation comments, and inline PR review comments (review threads), plus PR number/state/merged/reviewDecision/head sha and issue-branch refs with their shas — plus local branch shas and the latest `agent-status:` tag read from git. No comment or issue body text is ever part of the evidence; bodies are only fetched as full issue details when the gate fires.
@@ -168,6 +120,8 @@ Agent-produced changes never fire the gate: the agent's own comment ids, branch 
 
 Manager wake-up signals live under the `signals` key of the evidence file — the manager writes them for agent-side continuation (a failed worker, pending work it still owes, an apply intent awaiting a proposal). The system rewrites the file with observed evidence *before* each manager cycle, so a signal fires exactly one follow-up cycle even when GitHub itself is unchanged, and the manager snapshot carries both the fresh evidence and any signals from the previous file.
 
+> added: [2026.12.15](../CHANGELOG.md#20261215)
+
 ## Key Design Decisions
 
 ### 1. Pi.dev SDK Integration
@@ -177,6 +131,8 @@ The agent uses the Pi.dev SDK (`@earendil-works/pi-coding-agent`) instead of she
 - Built-in session persistence in `.pi/sessions/`
 - Better control over tools, models, and extensions
 - Streaming and event subscription for progress tracking
+
+> added: [2026.12.12](../CHANGELOG.md#20261212)
 
 ### 2. State Tracking via Git Commits and Memory
 
@@ -196,6 +152,9 @@ This approach:
 - Enables resume from any machine by fetching the branch
 - Keeps a human-readable, inspectable trail of significant steps
 - Gives the manager LLM loop rich state to reason over instead of a single scalar
+
+> added: [2026.12.12](../CHANGELOG.md#20261212)
+> revised: [2026.12.14](../CHANGELOG.md#20261214)
 
 ### 3. Proxy Service for Credential Injection
 
@@ -224,12 +183,16 @@ The proxy is a single static binary (~10MB) with no runtime dependencies. The ag
 - Multi-stage Docker build for minimal image size
 - Full control for future middleware (rate limiting, metrics, etc.)
 
+> added: [2026.12.12](../CHANGELOG.md#20261212)
+
 ### 4. Maintainer Verification
 
 Only issues and comments from users in a hardcoded maintainer list are processed. This ensures:
 - Only authorized users can trigger agent workflows
 - Non-maintainer actions are ignored
 - Human responsibility for keeping the list accurate
+
+> added: [2026.12.12](../CHANGELOG.md#20261212)
 
 ### 5. Docker Compose Deployment
 
@@ -243,6 +206,8 @@ Benefits:
 - Persistent volumes for session storage
 - Easy configuration via environment variables
 
+> added: [2026.12.12](../CHANGELOG.md#20261212)
+
 ## Resume Safety
 
 The agent is designed to be resume-safe at every step:
@@ -254,12 +219,16 @@ The agent is designed to be resume-safe at every step:
 5. **If local files are lost**, the agent can re-clone and read state from remote
 6. **GitHub deletes branches** after merge, which signals cleanup
 
+> added: [2026.12.12](../CHANGELOG.md#20261212)
+
 ## CI Integration
 
 A CI check ensures specs are archived before PR merge:
 - If a PR would merge while its OpenSpec change is not archived, CI fails
 - This prevents out-of-order merges
 - The check enforces the workflow order
+
+> added: [2026.12.12](../CHANGELOG.md#20261212)
 
 ## Configuration
 
@@ -306,6 +275,8 @@ Dec 12 17:19:59.867 INF request upstream=LLM method=POST path=/v1/messages remot
 
 This enables observability into which issues/branches are making requests and helps debug authentication failures.
 
+> added: [2026.12.12](../CHANGELOG.md#20261212)
+
 ## Session Management
 
 Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
@@ -313,6 +284,9 @@ Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 - Session state persists across agent restarts
 - Sessions are deleted when the PR is merged or closed
 - The `.pi/sessions/` directory is in `.gitignore`
+
+> added: [2026.12.12](../CHANGELOG.md#20261212)
+> revised: [2026.12.14](../CHANGELOG.md#20261214)
 
 ## Agent Memory (`memory.md`)
 
@@ -346,6 +320,8 @@ checkpoint; memory.md is the fine-grained source of truth for decisions. If the
 memory file is lost or corrupted, the manager reconstructs issue entries from
 GitHub issue state and branch `agent-status:` tags before deciding actions.
 
+> added: [2026.12.14](../CHANGELOG.md#20261214)
+
 ## Error Handling
 
 The agent handles errors gracefully:
@@ -354,7 +330,9 @@ The agent handles errors gracefully:
 - Reminds maintainers of next steps via GitHub comments
 - Does not automatically transition labels (human responsibility)
 
+> added: [2026.12.12-1234](../CHANGELOG.md#20261212)
+
 ## Related Documentation
 
 - [AGENTS.md](../AGENTS.md) - Project instructions and conventions
-- [OpenSpec Change: pi-sdk-integration](../openspec/changes/pi-sdk-integration/) - Detailed change artifacts
+- [CHANGELOG](../CHANGELOG.md) - Version history (CalVer), mapped to the OpenSpec changes that built each feature

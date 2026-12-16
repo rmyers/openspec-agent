@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The application is built through OpenSpec changes: each change is a proposal, an implementation, and an archived record of how the app was built. Every version below corresponds to one or more OpenSpec changes, linked to their archived artifacts, and documentation sections cite the version in which a feature was introduced so it can be traced back here.
+
+## [2026.12.15]
+
+### Added
+
+- **Evidence-gated polling** — a deterministic TypeScript evidence gate collects minimal GitHub/git state (ids, authors, timestamps, labels, states, `reviewDecision`, shas) each poll and runs a manager LLM cycle only on new maintainer input; single `agent` label opt-in, intent-driven phases, PR-review-driven archive - [change](openspec/changes/archive/2026-12-15-evidence-gated-polling/proposal.md ':include')
+
+## [2026.12.14]
+
+### Added
+
+- **Manager agent loop** — manager/worker split: a small-model manager owns workflow decisions with `memory.md` as the fine-grained state source; workers execute OpenSpec workflows; trust boundaries, delegation guards, and idempotent actions — [change](openspec/changes/archive/2026-12-14-manager-agent-loop/)
+
+## [2026.12.12]
+
+### Added
+
+- **Pi SDK integration** — replaced CLI shelling with `@earendil-works/pi-coding-agent` sessions; workflow state machine (propose → apply → archive); `agent-status:` commit tags; maintainer verification; Docker Compose deployment — [change](openspec/changes/archive/2026-12-12-pi-sdk-integration/)
+- **Proxy issue attribution and structured logging** — `X-Issue-Number` attribution in the proxy User-Agent; `log/slog` request logging with tint console formatting — [change](openspec/changes/archive/2026-12-12-proxy-issue-useragent-slog/)
+- **Usage docs and GitHub setup** — `docs/usage.md`, docsify serving, and working run paths (`src/index.ts`, docker-compose, `.env.example`) — [change](openspec/changes/archive/2026-12-12-add-usage-docs-and-github-setup/)
