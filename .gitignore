@@ -34,7 +34,7 @@ Thumbs.db
 .env
 .env.local
 
-# SSH keys for the agent container (not committed)
+# SSH signing keys (proxy container only; mode 0400, owned by uid 1001)
 secrets/
 
 # Test artifacts

@@ -33,15 +33,14 @@
 
 - [x] PR closed without merge → record + wait; never reopen or re-delegate (manager prompt, guard, tests)
 
-## 6. SSH-signed commits via the signing proxy
+## 6. SSH-signed commits via the proxy's agent socket
 
-- [ ] Proxy: add a Unix-socket signing endpoint (goroutine beside the HTTP server) speaking the wire protocol — request `[u32 nsLen][ns][u32 payloadLen][payload]`, response `[u8 status][u32 bodyLen][body]` with status 0 = armored signature, 1 = error message; load the OpenSSH private key from `SIGNING_KEY_PATH` (default `/run/secrets/git_signing_key`) and fail fast if absent; sign `ssh_string(ns) || ssh_string(payload)` with `golang.org/x/crypto/ssh`; unlink a stale socket on startup and create it mode 0660 owned by uid 1001
-- [ ] Proxy: Go tests for framing and a signing round-trip (verify the armored output with `ssh-keygen -Y verify -n git` against the public key)
-- [ ] Client: add `cmd/git-sign-proxy` to the proxy Go module — parse `-Y sign -f <key.pub> -n <namespace>`, read stdin, forward `{namespace, payload}` to `SIGN_SOCK` (default `/run/sign-sock/sign.sock`), write the armored signature to stdout on status 0 or the error to stderr with a non-zero exit on status 1; unit-test the framing
-- [ ] Agent image: add a `golang:1.24-alpine` builder stage to `Dockerfile` that compiles `cmd/git-sign-proxy` from `proxy/` into `/usr/local/bin`
-- [ ] Entrypoint: configure `git config --global gpg.format ssh`, `gpg.ssh.program /usr/local/bin/git-sign-proxy`, and `user.signingKey /run/secrets/git_signing_key.pub`; update the header comment (still no private key in this container)
-- [ ] Compose: top-level `secrets:` — `git_signing_key` (file `./secrets/git_signing_key`, proxy only) and `git_signing_key.pub` (agent, read-only); named volume `sign-sock` mounted at `/run/sign-sock` in both services; add `secrets/` to `.gitignore`; document key generation (mode 0400, owned by uid 1001) in README/`.env.example`
-- [ ] Hardening: add `USER 1001:1001` to `proxy/Dockerfile`; proxy startup guard refuses root (euid 0) and group/world-readable key files; agent entrypoint refuses root; create `/run/sign-sock` owned by uid 1001 in both images so the named volume inherits ownership
+- [x] Proxy: ssh-agent protocol signing endpoint — an `agent.Agent` implementation over the loaded OpenSSH private key (single fixed identity; `Add`/`Remove`/`Lock` refused), served with `agent.ServeAgent` on a Unix socket beside the HTTP server; unlink a stale socket on startup and create it mode 0660 owned by uid 1001; load the key from `SIGNING_KEY_PATH` (default `/run/secrets/git_signing_key`) and fail fast if absent; audit-log each sign request (key type, size, best-effort SSHSIG namespace)
+- [x] Proxy: Go tests — List/Sign round-trip through an agent client, unknown-key refusal, key-file permission guards (0400 accepted; group/world-readable refused), socket mode, and an ssh-keygen cross-check (stock `ssh-keygen -Y sign` via `SSH_AUTH_SOCK`, then `ssh-keygen -Y verify`; skipped without ssh-keygen)
+- [x] Agent image: add `openssh-client` (stock `ssh-keygen` is git's signing program — no custom client, no builder stage); create `/run/sign-sock` owned by nodejs so a fresh named volume inherits ownership
+- [x] Entrypoint: refuse root; configure `gpg.format ssh`, `gpg.ssh.program ssh-keygen`, `user.signingKey` from the mounted public key, and `gpg.ssh.allowedSignersFile` derived from it (for `git verify-commit`); warn when `SSH_AUTH_SOCK` or the public key is missing (signing fails closed)
+- [x] Compose: top-level `secrets:` — `git_signing_key` (file `./secrets/git_signing_key`, proxy only) and `git_signing_key.pub` (agent, read-only); named volume `sign-sock` mounted at `/run/sign-sock` in both services; agent env `SSH_AUTH_SOCK=/run/sign-sock/agent.sock`; proxy env `SIGNING_KEY_PATH` + `AGENT_SOCKET_PATH`; `secrets/` in `.gitignore`; document key generation (mode 0400, owned by uid 1001) in README/`.env.example`
+- [x] Hardening: `USER 1001:1001` in `proxy/Dockerfile`; proxy startup guard refuses root (euid 0) and group/world-readable key files; agent entrypoint refuses root; both images create `/run/sign-sock` owned by uid 1001 so the named volume inherits ownership
 
 ## 7. Repository configuration prerequisite
 
@@ -54,5 +53,5 @@
 
 ## 9. Verify
 
-- [ ] `cd proxy && go vet ./... && go test ./...`
-- [ ] `npm run lint && npm run typecheck && npm test`
+- [x] `cd proxy && go vet ./... && go test ./...`
+- [x] `npm run lint && npm run typecheck && npm test`

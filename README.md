@@ -57,6 +57,34 @@ GITHUB_TOKEN=your-github-token
 
 See [docs/usage.md](docs/usage.md) for detailed configuration and GitHub setup instructions.
 
+### SSH signing key
+
+Every commit the agent creates is SSH-signed. The private key lives only in the
+proxy container, delivered as a Docker Compose secret; the agent container signs
+through the proxy's ssh-agent-protocol socket (`SSH_AUTH_SOCK`) using stock
+`ssh-keygen` and never holds the key.
+
+```bash
+mkdir -p secrets
+ssh-keygen -t ed25519 -f secrets/git_signing_key -N ''
+chmod 400 secrets/git_signing_key
+# The proxy container runs as uid 1001 and refuses group/world-readable keys:
+chown 1001:1001 secrets/git_signing_key   # Linux hosts; adjust for Docker Desktop
+```
+
+`secrets/git_signing_key.pub` is mounted read-only into the agent container for
+`user.signingKey`. Register the public key on the GitHub account that authors
+the commits so GitHub reports them as verified. Both containers run as non-root
+and refuse to start as root or with loose key permissions.
+
+### Repository prerequisites
+
+Enable **require review after changes** in the target repository's branch
+protection (approvals are dismissed when new commits are pushed). The workflow
+relies on this: each approval is consumed by the transition it authorizes —
+apply on draft-PR approval, ready-for-review on completed tasks, sync & archive
+on ready-PR approval — and the human re-approves and merges.
+
 ### Running with Docker Compose
 
 ```bash

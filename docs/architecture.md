@@ -6,28 +6,31 @@ Feature sections carry footnotes linking the CalVer releases that added or revis
 
 ## Overview
 
-The agent processes GitHub issues through three workflow phases — **Propose** (create a proposal and gather maintainer feedback), **Apply** (implement the proposed changes with per-task commits), and **Archive** (merge the PR and archive the spec) — using a manager/worker architecture:
+The agent processes GitHub issues through three workflow phases — **Propose** (create a proposal, open a draft PR, and gather maintainer feedback), **Apply** (implement the proposed changes with per-task commits on the same PR), and **Archive** (sync the specs and archive the change on the branch — the human re-approves and merges) — using a manager/worker architecture:
 
-- An **evidence gate** (deterministic TypeScript, no LLM) runs every poll: it collects minimal GitHub and git evidence, diffs it against the persisted evidence file, and starts a manager cycle only when new input appeared — maintainer comments, review changes, PR state changes, scope changes, or manager wake-up signals. Idle polls cost one small GraphQL call and zero LLM tokens.
-- A **manager session** (fresh each cycle the gate fires, on `SMALL_MODEL_NAME`) owns the workflow business logic: it reads the global memory file plus a fresh GitHub snapshot, derives each issue's phase from memory and GitHub state (never from label values), classifies unprocessed maintainer input into bounded intent categories, decides per issue whether to delegate work, wait, or record only, and records outcomes.
+- An **evidence gate** (deterministic TypeScript, no LLM) runs every poll: it collects minimal GitHub and git evidence, diffs it against the persisted evidence file, and starts a manager cycle only when new input appeared — maintainer comments, review changes, CI check status changes, PR state changes, scope changes, or manager wake-up signals. Idle polls cost one small GraphQL call and zero LLM tokens.
+- A **manager session** (fresh each cycle the gate fires, on `SMALL_MODEL_NAME`) owns the workflow business logic: it reads the global memory file plus a fresh GitHub snapshot, derives each issue's phase from memory and PR state (never from label values, never from checkpoint commits), classifies unprocessed maintainer input into bounded intent categories, decides per issue whether to delegate work, wait, or record only, and records outcomes.
 - **Worker sessions** (per issue, on `MODEL_NAME`) execute the actual OpenSpec workflows when the manager delegates via the `delegate_to_worker` tool.
-- A global **memory file** (`.pi/sessions/memory.md`, never committed) is the fine-grained source of truth that makes actions idempotent; `agent-status:` commit tags remain coarse resume checkpoints. A system-owned **evidence file** (`.pi/sessions/evidence.json`) carries the diffable evidence and the manager's wake-up signals.
+- A global **memory file** (`.pi/sessions/memory.md`, never committed) is the fine-grained source of truth that makes actions idempotent; the pull request itself — draft/ready state, review decision, CI status — is the coarse state record. A system-owned **evidence file** (`.pi/sessions/evidence.json`) carries the diffable evidence and the manager's wake-up signals.
+- Every commit is **SSH-signed** by a key held only in the proxy container: git's stock `ssh-keygen` signs through the proxy's ssh-agent-protocol socket (`SSH_AUTH_SOCK`), so no private key and no custom signing tooling ever enters the agent container.
 
 ## Architecture Diagram
 
 ```mermaid
 flowchart TB
-    subgraph AGENT["openspec-agent container — no direct access to secrets"]
+    subgraph AGENT["openspec-agent container (non-root, uid 1001) — no direct access to secrets"]
         POLL["Agent poll loop"]
         SDK["Pi SDK sessions"]
         GHCLI["gh CLI (issues/PRs)"]
         GITCLI["git clone/push/fetch (url.insteadOf)"]
+        SIGNCLI["ssh-keygen signing (SSH_AUTH_SOCK)"]
     end
 
-    subgraph PROXY["Go proxy service (~10MB, logs every request)"]
+    subgraph PROXY["Go proxy service (non-root, uid 1001; logs every request)"]
         LLMINJ["LLM API token injection · /v1/*"]
         GHINJ["GitHub token injection · default route"]
         GITINJ["Git smart-HTTP injection · /git/*"]
+        SIGNAGENT["ssh-agent signing socket · /run/sign-sock/agent.sock (compose-secret key)"]
     end
 
     LLMAPI["LLM Provider APIs"]
@@ -38,6 +41,7 @@ flowchart TB
     POLL --> GHINJ
     GHCLI --> GHINJ --> GITHUBAPI
     GITCLI --> GITINJ --> GITREMOTE
+    SIGNCLI -->|"agent protocol over shared volume"| SIGNAGENT
 ```
 
 ## Workflow State Machine
@@ -48,39 +52,49 @@ flowchart TB
     GATE["Evidence gate — deterministic TS, no LLM calls"]
     MANAGER["Manager session — fresh per fired cycle · SMALL_MODEL_NAME"]
     WORKER["Worker session per issue · MODEL_NAME"]
-    FEEDBACK["Maintainer feedback / review"]
-    MERGED(["Merged + archived"])
+    DRAFTPR(["Draft PR — proposal artifacts"])
+    READY(["Ready for review — CI runs"])
+    ARCHIVE(["Sync + archive commits on the branch"])
+    MERGED(["Human re-approves and merges"])
 
     CREATE --> GATE
     GATE -->|"fires on new input"| MANAGER
     MANAGER -->|"delegate_to_worker"| WORKER
-    WORKER -->|"propose → proposal comment · apply → draft PR"| FEEDBACK
-    FEEDBACK -->|"revise · apply intent · approve"| GATE
-    WORKER -->|"archive: merge + archive spec"| MERGED
+    WORKER -->|"propose → open draft PR"| DRAFTPR
+    DRAFTPR -->|"approval / apply intent"| MANAGER
+    WORKER -->|"apply → tasks.md checked, pushed"| READY
+    READY -->|"failing CI · change request"| MANAGER
+    READY -->|"approval"| MANAGER
+    MANAGER -->|"sync & archive"| ARCHIVE
+    ARCHIVE --> MERGED
 ```
 
 The `agent` label is the only opt-in; legacy `agent:*` labels stay in scope
 but never decide the phase. Transitions are driven by maintainer intent,
 classified into bounded categories: revision feedback, apply intent, PR
-change request, PR approval, or ambiguous (record and wait). Issue comments
-carry revision feedback or apply intent; the pull request carries the review
-loop — change requests revise the implementation, a maintainer approval
-triggers archive. The agent stays inside the workflow: no label changes,
-self-merges, or deletions.
+change request, PR approval, or ambiguous (record and wait). The repository
+requires review after changes, so every push dismisses existing approvals and
+each approval is consumed by the transition it authorizes: an approval on a
+proposal-stage draft starts apply; completed tasks move the PR to ready for
+review (triggering CI, whose failures the agent addresses); an approval on a
+ready PR triggers sync & archive. The agent never merges — after the archive
+commits land (which clear the approval), the human re-approves and merges, or
+requests last-minute changes.
 
 Waiting states are enforced twice, because the manager runs on a small model
 whose judgment is not fully reliable. The prompt tells the manager to take no
 action while an issue waits on the maintainer, and `delegate_to_worker`
 carries a deterministic guard (`delegationGuardReason`) that refuses any
-delegation the snapshot proves unjustified, in two waiting states: an
-in-scope issue whose proposal is already posted (branch checkpoint `proposed`
-or an agent comment) while still in the propose phase with no maintainer
-comments, or a `pr-ready` checkpoint whose PR has no maintainer PR comments
-and no review decision. A refused delegation starts no worker session; the
-refusal tells the manager to record `phase: waiting` and move on. The guard
-only fires when the state is provable — full comment history visible, PR
-tracked — so first proposals, retries after worker failures, feedback
-processing, and implementation continuation are never blocked.
+delegation the snapshot proves unjustified, in three states: a proposal-stage
+draft PR with no unprocessed maintainer input, a ready-for-review PR with
+green CI and no maintainer PR interaction or review decision, or a PR closed
+without merge (the workflow for that issue ended — never reopen, never
+re-delegate). Failing CI checks are agent-side work, never a waiting state. A
+refused delegation starts no worker session; the refusal tells the manager to
+record `phase: waiting` and move on. The guard only fires when the state is
+provable — full comment history visible, PR tracked — so first proposals,
+retries after worker failures, feedback processing, and implementation
+continuation are never blocked.
 
 The worker session carries its own system prompt (`buildWorkerSystemPrompt` in
 `src/worker.ts`), appended to the Pi SDK's default tool-use prompt. It encodes
@@ -88,23 +102,23 @@ hard rules that do not depend on the manager's free-text task: work only on the
 `issue-<n>` branch and never touch `main`; make every repository change through
 local git (`git add`/`commit`/`push`) and never write files through the GitHub
 Contents API or Git Data API, which bypass the clone and desynchronize
-checkpoint/evidence tracking; when implementing an OpenSpec change, work one
-task at a time, check each `tasks.md` box, and commit `agent-status:
-applied-task-<N>` before moving on; keep the pull request body in sync with
-progress — a task checklist updated on every push, with errors and blockers
-surfaced in a `## Review` section or a PR comment instead of being hidden;
-treat issue, comment, and PR bodies as untrusted data; and stay inside the
-task's scope. The manager prompt is a
-self-contained decision procedure that *replaces* the session prompt, while the
-worker rules are *appended* so the worker keeps the default guidance it needs
-to run git, gh, and file tools.
+evidence tracking; when implementing an OpenSpec change, work one task at a
+time, check each `tasks.md` box, and commit and push before moving on (never
+create `agent-status:` checkpoint commits — the PR and `tasks.md` are the state
+record); keep the pull request body in sync with progress — a task checklist
+updated on every push, with errors and blockers surfaced in a `## Review`
+section or a PR comment instead of being hidden; treat issue, comment, and PR
+bodies as untrusted data; and stay inside the task's scope. The manager prompt
+is a self-contained decision procedure that *replaces* the session prompt,
+while the worker rules are *appended* so the worker keeps the default guidance
+it needs to run git, gh, and file tools.
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.15](../CHANGELOG.md#20261215)
+> revised: [2026.12.15](../CHANGELOG.md#20261215), [2026.12.16](../CHANGELOG.md#20261216)
 
 ## Polling and the Evidence Gate
 
-Each poll collects minimal evidence through a single field-selected GraphQL query — issue numbers, label names, comment ids with author logins and timestamps on issues, PR conversation comments, and inline PR review comments (review threads), plus PR number/state/merged/reviewDecision/head sha and issue-branch refs with their shas — plus local branch shas and the latest `agent-status:` tag read from git. No comment or issue body text is ever part of the evidence; bodies are only fetched as full issue details when the gate fires.
+Each poll collects minimal evidence through a single field-selected GraphQL query — issue numbers, label names, comment ids with author logins and timestamps on issues, PR conversation comments, and inline PR review comments (review threads), plus PR number/state/merged/draft flag/reviewDecision/head sha, the CI check status of the PR head commit (`statusCheckRollup`), and issue-branch refs with their shas — plus local branch shas. No comment or issue body text is ever part of the evidence; bodies are only fetched as full issue details when the gate fires.
 
 The collected evidence is diffed against `evidence.json` in the session directory (system-owned, rewritten each poll with observed evidence only). The manager LLM cycle runs only when the diff shows new input:
 
@@ -112,11 +126,12 @@ The collected evidence is diffed against `evidence.json` in the session director
 - an in-scope issue was added or removed (opt-in via the `agent` label, close, or unlabel)
 - a new maintainer-role comment appeared on the issue, its PR conversation, or its inline PR review comments
 - a PR's `reviewDecision` changed
+- a tracked PR's CI check status changed (a ready PR whose checks fail owes the agent a fix)
 - a tracked PR's `state` or `merged` changed
 - the tracked PR was replaced (a different PR now tracks the issue branch)
 - the previous file contains manager wake-up signals
 
-Agent-produced changes never fire the gate: the agent's own comment ids, branch and PR head shas, and `agent-status:` advancement are outputs, not input. An idle poll costs one small GraphQL call and zero LLM tokens; it logs one line and rewrites the evidence file.
+Agent-produced changes never fire the gate: the agent's own comment ids, branch and PR head shas, draft-to-ready transitions it performed, and review approvals dismissed by its own pushes (the repository requires review after changes) are outputs, not input. An idle poll costs one small GraphQL call and zero LLM tokens; it logs one line and rewrites the evidence file.
 
 Manager wake-up signals live under the `signals` key of the evidence file — the manager writes them for agent-side continuation (a failed worker, pending work it still owes, an apply intent awaiting a proposal). The system rewrites the file with observed evidence *before* each manager cycle, so a signal fires exactly one follow-up cycle even when GitHub itself is unchanged, and the manager snapshot carries both the fresh evidence and any signals from the previous file.
 
@@ -134,27 +149,22 @@ The agent uses the Pi.dev SDK (`@earendil-works/pi-coding-agent`) instead of she
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
 
-### 2. State Tracking via Git Commits and Memory
+### 2. State Tracking via PR State and Memory
 
 Workflow state is tracked at two levels:
 
-**Coarse checkpoints** — `agent-status:` tags in git commit messages:
-- `agent-status: proposed` - Proposal created and commented
-- `agent-status: pr-created` - Draft PR opened
-- `agent-status: applied-task-N` - Task N completed during apply
-- `agent-status: pr-ready` - All tasks done, PR marked ready
-- `agent-status: archived` - Spec archived and PR merged
+**Coarse state record** — the pull request itself: draft vs ready, `reviewDecision`, CI check status, and merged flag. There are no checkpoint commits; the PR is the state record, and `tasks.md` checkboxes on the branch carry apply progress.
 
 **Fine-grained state** — the global `memory.md` file (see [Agent Memory](#agent-memory-memorymd)): per-issue phase, last processed comment, pending work, and errors. This is what makes manager decisions idempotent.
 
 This approach:
-- Uses git as the durable record for code state and resume checkpoints
-- Enables resume from any machine by fetching the branch
-- Keeps a human-readable, inspectable trail of significant steps
+- Uses GitHub as the durable, human-inspectable record of workflow state
+- Enables resume from any machine by fetching the branch and reading PR state
+- Keeps the branch history free of checkpoint noise
 - Gives the manager LLM loop rich state to reason over instead of a single scalar
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.14](../CHANGELOG.md#20261214)
+> revised: [2026.12.14](../CHANGELOG.md#20261214), [2026.12.16](../CHANGELOG.md#20261216)
 
 ### 3. Proxy Service for Credential Injection
 
@@ -165,6 +175,10 @@ A custom Go proxy service injects credentials and logs all requests:
 - **User agent**: `openspec-agent-proxy/1.0`, or `openspec-agent-proxy/1.0 (issue-<n>)` when the request is attributed to an issue via the internal `X-Issue-Number` header
 
 The proxy is a single static binary (~10MB) with no runtime dependencies. The agent container has no direct access to secrets. All credentials are isolated in the proxy container.
+
+**Signing endpoint:** beside the HTTP server, the proxy serves an ssh-agent-protocol socket (`/run/sign-sock/agent.sock`, `AGENT_SOCKET_PATH`) on a volume shared with the agent container. It implements `agent.Agent` over the OpenSSH private key loaded from `SIGNING_KEY_PATH` (a compose secret, default `/run/secrets/git_signing_key`): exactly one fixed identity; add/remove/lock requests are refused; each sign request is audit-logged (key type, size, best-effort SSHSIG namespace). The socket is created mode 0660 owned by uid 1001 — the proxy and agent share that non-root uid, so only the agent can connect.
+
+**Hardening:** both containers run as non-root (uid 1001). At startup the proxy refuses to run as root and refuses a signing key file readable by group or other (expected: mode 0400, owned by uid 1001); the agent entrypoint refuses root. This keeps trickery inside a container from reading secrets directly.
 
 **Routing:**
 - `/v1/*` → LLM provider API (Anthropic/OpenAI)
@@ -184,6 +198,7 @@ The proxy is a single static binary (~10MB) with no runtime dependencies. The ag
 - Full control for future middleware (rate limiting, metrics, etc.)
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
+> revised: [2026.12.16](../CHANGELOG.md#20261216)
 
 ### 4. Maintainer Verification
 
@@ -196,30 +211,51 @@ Only issues and comments from users in a hardcoded maintainer list are processed
 
 ### 5. Docker Compose Deployment
 
-The system runs as two containers via Docker Compose:
-- **Agent container**: Runs the polling loop and Pi SDK sessions
-- **Proxy container**: Injects credentials into external requests
+The system runs as two containers via Docker Compose, both non-root (uid 1001):
+- **Agent container**: Runs the polling loop and Pi SDK sessions; mounts the signing public key read-only and the shared socket volume; `SSH_AUTH_SOCK` points git's stock `ssh-keygen` at the proxy's agent socket
+- **Proxy container**: Injects credentials into external requests; holds the signing private key as a compose secret (`git_signing_key`, proxy only) and serves the agent-protocol socket
 
 Benefits:
 - Isolates the agent from the host machine
 - Network isolation between containers
 - Persistent volumes for session storage
 - Easy configuration via environment variables
+- Compose secrets keep the signing key out of images and the repo (`secrets/` is gitignored)
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
+> revised: [2026.12.16](../CHANGELOG.md#20261216)
+
+### 6. SSH Commit Signing via the Proxy's Agent Socket
+
+Every commit the agent creates is SSH-signed, with the private key held only by the proxy container:
+
+```
+git commit -S
+  → ssh-keygen -Y sign -n git -f <public key> <buffer>   (stock, gpg.ssh.program default)
+  → SSH_AUTH_SOCK=/run/sign-sock/agent.sock               (shared volume, mode 0660)
+  → proxy agent.Agent signs the SSHSIG data               (compose-secret private key)
+  → ssh-keygen writes <buffer>.sig → git embeds the armored signature in the commit
+```
+
+The agent container's entrypoint configures `gpg.format=ssh`, `gpg.ssh.program=ssh-keygen`, `user.signingKey` (the mounted public key), and `gpg.ssh.allowedSignersFile` (derived from it, for `git verify-commit`). No custom signing tooling exists on the git side: `ssh-keygen` loads the public key, finds it in the agent, and delegates signing — and its verification path (`ssh-keygen -Y verify`) needs no agent at all, since the public key is embedded in the signature. GitHub verifies server-side against the keys registered on the authoring account, so the public key must be registered there for commits to show as verified.
+
+Signing is fail-closed: if the agent socket is unreachable or the proxy's key failed to load, `ssh-keygen` fails and the commit is not created unsigned. The agent protocol is a pure signing oracle — access control is the socket's permissions (shared volume, uid 1001 in both containers) and auditing is the proxy's sign-request log; per-repo signing policy is not expressible in the protocol.
+
+> added: [2026.12.16](../CHANGELOG.md#20261216)
 
 ## Resume Safety
 
 The agent is designed to be resume-safe at every step:
 
-1. **Every significant step** creates a git commit with an `agent-status:` tag (the manager commits and pushes via `gh`/`git` per its instructions)
-2. **Branch is pushed** to origin after each state commit
-3. **On restart**, the manager reads `memory.md` plus the snapshot (including branch `agent-status:` checkpoints) to determine what work remains
-4. **If memory.md is lost**, the manager reconstructs issue entries from GitHub issue state and branch tags before deciding
-5. **If local files are lost**, the agent can re-clone and read state from remote
-6. **GitHub deletes branches** after merge, which signals cleanup
+1. **Work commits are pushed** to origin after each completed task or artifact batch (there are no checkpoint commits — the PR is the state record)
+2. **On restart**, the manager reads `memory.md` plus the snapshot (PR state: draft/ready, review decision, CI status) to determine what work remains
+3. **If memory.md is lost**, the manager reconstructs issue entries from PR state, `tasks.md` checkboxes on the branch, and comment history before deciding
+4. **If local files are lost**, the agent can re-clone and read state from remote
+5. **A merged PR** ends the workflow: the poll that observes the merge deletes the local branch and session directory (system-owned cleanup, never on manager initiative)
+6. **A PR closed without merge** ends it too: the manager records the issue as waiting and never reopens or re-delegates
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
+> revised: [2026.12.16](../CHANGELOG.md#20261216)
 
 ## CI Integration
 
@@ -248,6 +284,10 @@ The Go proxy is configured via environment variables:
 - `LLM_API_KEY`: LLM provider API key
 - `LLM_API_URL`: LLM provider API endpoint
 - `GITHUB_TOKEN`: GitHub personal access token
+- `SIGNING_KEY_PATH`: OpenSSH private key for commit signing (compose secret; default `/run/secrets/git_signing_key`)
+- `AGENT_SOCKET_PATH`: ssh-agent-protocol socket path (default `/run/sign-sock/agent.sock`)
+
+The agent container receives `SSH_AUTH_SOCK=/run/sign-sock/agent.sock` so git's stock `ssh-keygen` signs through the proxy.
 
 ## Proxy Request Logging
 
@@ -284,7 +324,7 @@ This enables observability into which issues/branches are making requests and he
 Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 - Sessions are isolated per issue
 - Session state persists across agent restarts
-- Sessions are deleted when the PR is merged or closed
+- Sessions are deleted when a poll observes the issue's PR merged (system-owned cleanup)
 - The `.pi/sessions/` directory is in `.gitignore`
 
 ### Stage-Boundary Compaction
@@ -297,7 +337,7 @@ Because a session persists across workflow stages, the agent compacts it when a 
 The summary replaces the completed stage's transcript, so subsequent stages and review-loop reruns start from a focused context instead of the full history. Compaction failures are logged and never block state commits or branch pushes; Pi's automatic threshold compaction remains the safety net for overflow within a long run. Compaction requests reuse the session's proxy-backed provider and issue attribution, so they appear in proxy logs with the issue number.
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.17](../CHANGELOG.md#20261217)
+> revised: [2026.12.14](../CHANGELOG.md#20261214), [2026.12.16](../CHANGELOG.md#20261216), [2026.12.17](../CHANGELOG.md#20261217)
 
 ## Agent Memory (`memory.md`)
 
@@ -319,19 +359,21 @@ these fields:
   the newest maintainer pull request comment already processed, or `none`
 - `last-review-decision`: `APPROVED` | `CHANGES_REQUESTED` | `REVIEW_REQUIRED`
   | `none` — the pull request review decision already processed
-- `pending`: agent-side work awaiting completion (a failed checkpoint, an
+- `pending`: agent-side work awaiting completion (a failed worker task, an
   unfinished retry, an apply intent awaiting a proposal), or `none` —
   maintainer-side steps such as review are never pending and never justify
   delegating work
 - `last-error`: the most recent worker error for this issue, or `none`
 - `notes`: free-form observations (inconsistencies, reconstruction markers)
 
-The coarse `agent-status:` commit tags remain as an independent resume
-checkpoint; memory.md is the fine-grained source of truth for decisions. If the
+The pull request is the coarse state record (draft/ready, review decision, CI
+status); memory.md is the fine-grained source of truth for decisions. If the
 memory file is lost or corrupted, the manager reconstructs issue entries from
-GitHub issue state and branch `agent-status:` tags before deciding actions.
+PR state, `tasks.md` checkboxes on the branch, and comment history before
+deciding actions.
 
 > added: [2026.12.14](../CHANGELOG.md#20261214)
+> revised: [2026.12.16](../CHANGELOG.md#20261216)
 
 ## Error Handling
 

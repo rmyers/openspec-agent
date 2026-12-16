@@ -124,6 +124,37 @@ func main() {
 		}
 	}
 
+	// Hardening guards: refuse to run as root, and refuse a signing key file
+	// readable by group or other, before loading any credential. The proxy
+	// image declares a non-root USER (uid 1001); running as root means the
+	// image or deployment is misconfigured and secrets could be read directly.
+	if os.Geteuid() == 0 {
+		logger.Error("refusing to run as root; the proxy image must declare a non-root USER")
+		os.Exit(1)
+	}
+
+	signingKeyPath := os.Getenv("SIGNING_KEY_PATH")
+	if signingKeyPath == "" {
+		signingKeyPath = defaultSigningKeyPath
+	}
+	agentSocketPath := os.Getenv("AGENT_SOCKET_PATH")
+	if agentSocketPath == "" {
+		agentSocketPath = defaultAgentSocketPath
+	}
+
+	signer, err := loadSigningKey(signingKeyPath)
+	if err != nil {
+		logger.Error("signing key unavailable", "err", err)
+		os.Exit(1)
+	}
+	signingAgent := &signingAgent{signer: signer, logger: logger}
+	agentLn, err := startAgentSocket(agentSocketPath, signingAgent, logger)
+	if err != nil {
+		logger.Error("agent socket failed", "err", err)
+		os.Exit(1)
+	}
+	defer agentLn.Close()
+
 	port := os.Getenv("PROXY_PORT")
 	if port == "" {
 		port = "8080"
@@ -218,6 +249,7 @@ func main() {
 
 	logger.Info("openspec-agent-proxy starting")
 	logger.Info("listening", slog.String("port", port))
+	logger.Info("ssh-agent socket", slog.String("path", agentSocketPath), slog.String("key", signingKeyPath))
 	logger.Info("llm api url", slog.String("url", os.Getenv("LLM_API_URL")))
 	logger.Info("llm api key", slog.String("key", maskToken(os.Getenv("LLM_API_KEY"))))
 	logger.Info("github token", slog.String("token", maskToken(os.Getenv("GITHUB_TOKEN"))))

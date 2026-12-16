@@ -16,14 +16,14 @@ The propose phase ends with a comment on the issue while the OpenSpec change art
 - When apply tasks complete, the manager marks the PR **ready for review**; CI runs and the agent addresses failures. After sync & archive commits land, the human re-approves and merges whenever they like — or requests last-minute changes; the agent never merges.
 - Proposal approval is recorded in the change's own `proposal.md`: an `## Approval` section (required by the repo's OpenSpec config rules) starts at `status: proposed`; when a maintainer approves the draft PR, the agent updates it to `status: accepted` with `accepted-by: <login>` and the approval date, and commits it to the branch.
 - A maintainer who closes the draft PR without merging ends the workflow for that issue: record and wait; the agent never reopens or re-delegates.
-- Every commit the agent creates — proposal artifacts and implementation — is **SSH-signed**. The private signing key lives only in the proxy container, delivered as a Docker Compose secret; the agent container gets a small `git-sign-proxy` client that git invokes as its signing program (`gpg.format=ssh`). The client forwards `{namespace, payload}` over a Unix socket to the Go proxy, which holds the key, signs, and returns the armored signature. Signing is fail-closed: if the proxy is unreachable or errors, the commit is not created.
+- Every commit the agent creates — proposal artifacts and implementation — is **SSH-signed**. The private signing key lives only in the proxy container, delivered as a Docker Compose secret; the proxy exposes an ssh-agent-protocol socket on a volume shared with the agent container, and git's stock `ssh-keygen` signs through it via `SSH_AUTH_SOCK` (`gpg.format=ssh`) — no custom git-side tooling. Signing is fail-closed: if the agent socket is unreachable or the key failed to load, the commit is not created.
 - Both containers run as **non-root**: the proxy image declares a non-root user, the proxy refuses to start as root or with a group/world-readable signing key, and the agent entrypoint refuses root — so trickery inside a container cannot read secrets directly.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `signed-commits`: SSH commit signing delegated to the proxy — key isolation (private key never leaves the proxy container), the `git-sign-proxy` client and its length-prefixed Unix-socket wire protocol, armored-signature output, and fail-closed behavior.
+- `signed-commits`: SSH commit signing delegated to the proxy — key isolation (private key never leaves the proxy container), the proxy's ssh-agent-protocol socket and stock `ssh-keygen` signing through it, armored-signature output, and fail-closed behavior.
 
 ### Modified Capabilities
 
@@ -39,7 +39,7 @@ The propose phase ends with a comment on the issue while the OpenSpec change art
 ## Impact
 
 - Code: `src/manager.ts` (phase derivation from PR state, playbook, approval lifecycle, ready-marking, delegation guards), `src/evidence.ts` (PR draft state + CI check status; drop `agent-status:` tag reads), `src/worker.ts` (drop the applied-task checkpoint rule).
-- Code (signing): `proxy/` (Unix-socket signing endpoint, key loading, SSH signing), new `cmd/git-sign-proxy` client in the same Go module, `Dockerfile` (golang builder stage installing the client into the agent image), `docker-entrypoint.sh` (git signing config), `docker-compose.yml` (compose secrets + shared socket volume), `.gitignore` (`secrets/`).
+- Code (signing): `proxy/` (ssh-agent-protocol signing endpoint, key loading and guards), `Dockerfile` (`openssh-client` for stock ssh-keygen, shared socket directory), `docker-entrypoint.sh` (root guard, git signing config), `docker-compose.yml` (compose secrets + shared socket volume + `SSH_AUTH_SOCK`), `.gitignore` (`secrets/`).
 - Tests: manager prompt/guard tests, evidence-gate tests, harness fixtures; Go tests for the signing endpoint framing and client round-trip.
 - Repo configuration: enable require-review-after-changes (approvals dismissed on push) in the target repository's branch protection — a prerequisite for the approval lifecycle.
 - Docs: `docs/architecture.md` workflow state machine, state tracking, resume safety, evidence gate, and signing flow; `CHANGELOG.md` entry moves from Unreleased to a CalVer release.
