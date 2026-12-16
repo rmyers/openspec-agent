@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [ main ]
   push:
     branches: [ main ]
@@ -10,7 +11,7 @@ jobs:
   check-archived:
     name: Check if spec is archived (this test will fail until the PR is ready for review, approved, and the change is archived)
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    if: ${{ !github.event.pull_request.draft }}
     steps:
       - uses: actions/checkout@v4
 
@@ -35,7 +36,7 @@ jobs:
   test:
     name: Run tests
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    if: ${{ !github.event.pull_request.draft }}
     steps:
       - uses: actions/checkout@v4
 

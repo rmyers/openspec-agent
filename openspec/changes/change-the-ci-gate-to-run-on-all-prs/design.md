@@ -29,4 +29,4 @@ The `check-archived` job in `.github/workflows/ci.yml` is triggered for all pull
 
 ## Review follow-up (issue #6, PR #7)
 
-Per maintainer review feedback, the gate now only runs on pull requests marked "ready for review" (non-draft): `check-archived` is gated with `github.event.pull_request.draft == false`, and the `test` job uses the same non-draft condition for pull_request events (pushes to `main` still always run). "All pull requests" therefore means all non-draft PRs, regardless of the `agent:archive` label.
+Per maintainer review feedback, the gate now only runs on pull requests marked "ready for review" (non-draft): both `check-archived` and `test` are guarded with `if: ${{ !github.event.pull_request.draft }}`, and the `pull_request` trigger explicitly lists `types: [opened, synchronize, reopened, ready_for_review]` so checks re-run when a draft PR is marked ready for review. "All pull requests" therefore means all non-draft PRs, regardless of the `agent:archive` label. Pushes to `main` still always run (the draft guard is true when no pull_request event context exists).
