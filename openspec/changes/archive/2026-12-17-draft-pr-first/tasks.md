@@ -44,7 +44,7 @@
 
 ## 7. Repository configuration prerequisite
 
-- [ ] Enable require-review-after-changes (approvals dismissed on push) in the target repository's branch protection; document the setting in README/docs
+- [x] Enable require-review-after-changes (approvals dismissed on push) in the target repository's branch protection; document the setting in README/docs
 
 ## 8. Docs and changelog
 
