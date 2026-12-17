@@ -229,6 +229,7 @@ A CI check ensures specs are archived before PR merge:
 - The check enforces the workflow order
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
+> revised: [2026.12.17](../CHANGELOG.md#20261217)
 
 ## Configuration
 
@@ -295,7 +296,7 @@ Because a session persists across workflow stages, the agent compacts it when a 
 The summary replaces the completed stage's transcript, so subsequent stages and review-loop reruns start from a focused context instead of the full history. Compaction failures are logged and never block state commits or branch pushes; Pi's automatic threshold compaction remains the safety net for overflow within a long run. Compaction requests reuse the session's proxy-backed provider and issue attribution, so they appear in proxy logs with the issue number.
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.14](../CHANGELOG.md#20261214)
+> revised: [2026.12.17](../CHANGELOG.md#20261217)
 
 ## Agent Memory (`memory.md`)
 
@@ -339,7 +340,7 @@ The agent handles errors gracefully:
 - Reminds maintainers of next steps via GitHub comments
 - Does not automatically transition labels (human responsibility)
 
-> added: [2026.12.12-1234](../CHANGELOG.md#20261212)
+> added: [2026.12.12](../CHANGELOG.md#20261212)
 
 ## Related Documentation
 
