@@ -241,11 +241,16 @@ export class Agent {
     const { evidence: fresh, branches } = this.collectEvidence();
 
     // Post-merge cleanup is deterministic and system-owned: a merged PR ends
-    // the workflow for its issue regardless of the gate.
+    // the workflow for its issue regardless of the gate. A merged PR closes
+    // its linked issue, which drops the issue out of the open-issue scope, so
+    // cleanup also covers merged branches the parser reports outside `issues`.
     for (const [key, issue] of Object.entries(fresh.issues)) {
       if (issue.pr?.merged) {
         await this.cleanupAfterMerge(Number(key));
       }
+    }
+    for (const key of Object.keys(fresh.mergedBranches ?? {})) {
+      await this.cleanupAfterMerge(Number(key));
     }
 
     const evidencePath = evidenceFilePath(this.config.sessionsDir);

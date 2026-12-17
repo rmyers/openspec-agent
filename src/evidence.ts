@@ -50,6 +50,11 @@ export interface EvidenceIssue {
 export interface Evidence {
   version: number;
   issues: Record<string, EvidenceIssue>;
+  // Merged PR branches whose issues are outside the open-issue scope: a merged
+  // PR closes its linked issue ("Resolves #<n>"), so the issue drops out of
+  // the query and its PR would otherwise be invisible to post-merge cleanup.
+  // Ephemeral — derived per poll and never persisted in the evidence file.
+  mergedBranches?: Record<string, EvidencePR>;
 }
 
 // EvidenceFile is the persisted shape: the system writes `version` and
@@ -295,7 +300,25 @@ export function parseEvidenceResponse(response: unknown): Evidence {
     };
   }
 
-  return { version: EVIDENCE_VERSION, issues };
+  // A merged PR closes its linked issue, which drops the issue out of the
+  // open-issue scope above. Report merged PR branches whose issues are no
+  // longer in scope so post-merge cleanup can still run for them.
+  const mergedBranches: Record<string, EvidencePR> = {};
+  for (const [branch, pr] of prsByBranch) {
+    if (!pr.merged) {
+      continue;
+    }
+    const match = /^issue-(\d+)$/.exec(branch);
+    if (!match) {
+      continue;
+    }
+    const issueKey = match[1];
+    if (issueKey && !(issueKey in issues)) {
+      mergedBranches[issueKey] = pr;
+    }
+  }
+
+  return { version: EVIDENCE_VERSION, issues, mergedBranches };
 }
 
 // GateIdentity carries the author roles the gate needs to tell maintainer

@@ -208,6 +208,68 @@ describe("parseEvidenceResponse", () => {
     assert.deepStrictEqual(evidence.issues, {});
   });
 
+  it("reports merged PR branches whose issues left scope", () => {
+    const evidence = parseEvidenceResponse(
+      evidenceResponse({
+        issues: [],
+        pullRequests: [
+          {
+            number: 7,
+            state: "MERGED",
+            merged: true,
+            reviewDecision: null,
+            headRefName: "issue-42",
+            headRefOid: "abc123",
+            comments: { nodes: [] },
+          },
+          {
+            number: 8,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: null,
+            headRefName: "issue-43",
+            headRefOid: "def456",
+            comments: { nodes: [] },
+          },
+        ],
+      })
+    );
+    assert.deepStrictEqual(evidence.issues, {});
+    const merged = evidence.mergedBranches?.["42"];
+    assert.ok(merged);
+    assert.strictEqual(merged.number, 7);
+    assert.strictEqual(merged.merged, true);
+    // Open PR branches are not cleanup candidates.
+    assert.strictEqual(evidence.mergedBranches?.["43"], undefined);
+  });
+
+  it("does not report merged branches for in-scope issues", () => {
+    const evidence = parseEvidenceResponse(
+      evidenceResponse({
+        issues: [
+          {
+            number: 42,
+            labels: { nodes: [{ name: "agent" }] },
+            comments: { nodes: [] },
+          },
+        ],
+        pullRequests: [
+          {
+            number: 7,
+            state: "MERGED",
+            merged: true,
+            reviewDecision: null,
+            headRefName: "issue-42",
+            headRefOid: "abc123",
+            comments: { nodes: [] },
+          },
+        ],
+      })
+    );
+    assert.strictEqual(evidence.issues["42"].pr?.merged, true);
+    assert.deepStrictEqual(evidence.mergedBranches, {});
+  });
+
   it("keeps legacy agent:* labels in scope", () => {
     const evidence = parseEvidenceResponse(
       evidenceResponse({

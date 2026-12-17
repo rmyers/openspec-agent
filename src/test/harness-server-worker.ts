@@ -1,5 +1,9 @@
 import { parentPort, type MessagePort } from "node:worker_threads";
 import { createServer, type Server, type ServerResponse } from "node:http";
+// Fixture types are shared with the harness so both sides of the postMessage
+// boundary cannot drift; type-only imports are erased at compile time, so the
+// worker stays runtime-self-contained.
+import type { FakeGithub } from "./harness.js";
 
 export interface ToolCallScript {
   name: string;
@@ -21,37 +25,6 @@ export interface LlmRequest {
   messageRoles: string[];
   stream?: unknown;
   bodyKeys?: string[];
-}
-
-export interface FakePullRequestComment {
-  databaseId: number;
-  author: { login: string } | null;
-  createdAt: string;
-}
-
-export interface FakePullRequest {
-  number: number;
-  state: string;
-  merged: boolean;
-  isDraft?: boolean;
-  reviewDecision: string | null;
-  // CI check status of the PR head (GitHub StatusState) or null/undefined
-  // when the head has no checks. Reshaped into the commits connection the
-  // evidence parser expects.
-  checkStatus?: string | null;
-  headRefName: string;
-  headRefOid: string;
-  comments: FakePullRequestComment[];
-  // Inline review comments grouped into threads, mirroring the GraphQL
-  // reviewThreads shape the evidence parser expects.
-  reviewThreads?: Array<{ comments: FakePullRequestComment[] }>;
-}
-
-export interface FakeGithub {
-  user: { login: string };
-  issues: unknown[];
-  comments: Record<number, unknown[]>;
-  pullRequests?: FakePullRequest[];
 }
 
 interface WorkerState {

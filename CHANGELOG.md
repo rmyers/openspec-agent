@@ -11,6 +11,10 @@ This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The 
 - **Draft PR first workflow** — propose ends with a draft PR carrying the OpenSpec artifacts; workflow state derives from PR state (draft/ready, reviews, CI) instead of `agent-status:` commits; approvals drive transitions — apply on draft approval, ready-for-review on completed tasks, sync & archive on ready approval — and the human merges; proposal approval is recorded in `proposal.md` with approver and date; both containers run as non-root and refuse to start with overly permissive permissions — [change](openspec/changes/draft-pr-first/proposal.md)
 - **SSH-signed commits** — every agent commit is signed by a key held only in the proxy container (compose secret); the proxy serves an ssh-agent-protocol socket and git's stock `ssh-keygen` signs through it via `SSH_AUTH_SOCK`, so no custom git-side client is needed — [change](openspec/changes/draft-pr-first/proposal.md)
 
+### Fixed
+
+- Code review fixes for the draft-pr-first change: the proxy image installs its binary outside `/root` so the non-root user can execute it; `commit.gpgSign` is enabled so commits actually sign (and fail closed without a key); post-merge cleanup now reaches merged PRs whose issues closed at merge and left the open-issue evidence scope; agent-socket connections carry a deadline so stalled clients cannot pin goroutines and file descriptors; harness fixture types are shared instead of duplicated; README and usage docs describe PR-state tracking and the human-merge archive step
+
 ## [2026.12.17]
 
 ### Added

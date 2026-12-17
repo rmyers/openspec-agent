@@ -20,10 +20,11 @@ FROM alpine:latest
 
 RUN apk --no-cache add ca-certificates
 
-WORKDIR /root/
+WORKDIR /app
 
-# Copy binary from builder
-COPY --from=builder /build/proxy .
+# Copy binary from builder outside /root: the runtime user (uid 1001) cannot
+# traverse /root (mode 0700 root:root), so a binary there would be unexecutable.
+COPY --from=builder /build/proxy /usr/local/bin/proxy
 
 # Create the agent-socket directory in the image so a fresh named volume
 # inherits the non-root user's ownership (Docker creates mount points it
@@ -38,4 +39,4 @@ USER 1001:1001
 EXPOSE 8080
 
 # Run the proxy
-CMD ["./proxy"]
+CMD ["proxy"]

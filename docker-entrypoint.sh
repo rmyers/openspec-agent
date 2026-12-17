@@ -40,8 +40,11 @@ git config --global pull.rebase false
 # git invokes stock ssh-keygen (gpg.ssh.program default), which signs via the
 # agent at SSH_AUTH_SOCK; the proxy holds the private key. The public key is
 # mounted read-only for git's user.signingKey and for verify-commit.
+# commit.gpgSign makes signing mandatory: without it git would silently push
+# unsigned commits even though the signing config below is present.
 git config --global gpg.format ssh
 git config --global gpg.ssh.program ssh-keygen
+git config --global commit.gpgSign true
 if [ -f "$SIGNING_PUB_KEY" ]; then
   git config --global user.signingKey "$SIGNING_PUB_KEY"
   # allowed_signers format for git verify-commit: "<principal> <keytype> <base64>"

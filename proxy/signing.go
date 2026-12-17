@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -26,6 +27,12 @@ const (
 
 // signingKeyPerm is the expected mode of the signing key file: owner-only.
 const signingKeyPerm = 0o400
+
+// agentConnTimeout caps how long one agent-protocol connection may stay open.
+// ssh-keygen opens a short-lived connection per sign request; the cap reaps
+// stalled or leaked connections so they cannot pin goroutines and file
+// descriptors indefinitely.
+const agentConnTimeout = 30 * time.Second
 
 // validateSigningKeyFile refuses key files readable by group or other: the
 // deployment expects mode 0400 owned by the proxy's non-root user, so trickery
@@ -158,6 +165,10 @@ func startAgentSocket(socketPath string, ag agent.Agent, logger *slog.Logger) (n
 			}
 			go func() {
 				defer conn.Close()
+				if err := conn.SetDeadline(time.Now().Add(agentConnTimeout)); err != nil {
+					logger.Warn("agent connection deadline failed", "err", err)
+					return
+				}
 				if err := agent.ServeAgent(ag, conn); err != nil && !errors.Is(err, net.ErrClosed) {
 					logger.Warn("agent connection closed", "err", err)
 				}
