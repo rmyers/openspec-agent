@@ -4,23 +4,18 @@ All notable changes to this project are documented in this file.
 
 This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The application is built through OpenSpec changes: each change is a proposal, an implementation, and an archived record of how the app was built. Every version below corresponds to one or more OpenSpec changes, linked to their archived artifacts, and documentation sections cite the version in which a feature was introduced so it can be traced back here.
 
-## [Unreleased]
-
-### Added
-
-- **Draft PR first workflow** — propose ends with a draft PR carrying the OpenSpec artifacts; workflow state derives from PR state (draft/ready, reviews, CI) instead of `agent-status:` commits; approvals drive transitions — apply on draft approval, ready-for-review on completed tasks, sync & archive on ready approval — and the human merges; proposal approval is recorded in `proposal.md` with approver and date; both containers run as non-root and refuse to start with overly permissive permissions — [change](openspec/changes/draft-pr-first/proposal.md)
-- **SSH-signed commits** — every agent commit is signed by a key held only in the proxy container (compose secret); the proxy serves an ssh-agent-protocol socket and git's stock `ssh-keygen` signs through it via `SSH_AUTH_SOCK`, so no custom git-side client is needed — [change](openspec/changes/draft-pr-first/proposal.md)
-
-### Fixed
-
-- Code review fixes for the draft-pr-first change: the proxy image installs its binary outside `/root` so the non-root user can execute it; `commit.gpgSign` is enabled so commits actually sign (and fail closed without a key); post-merge cleanup now reaches merged PRs whose issues closed at merge and left the open-issue evidence scope; agent-socket connections carry a deadline so stalled clients cannot pin goroutines and file descriptors; harness fixture types are shared instead of duplicated; README and usage docs describe PR-state tracking and the human-merge archive step
-
 ## [2026.12.17]
 
 ### Added
 
+- **Draft PR first workflow** — propose ends with a draft PR carrying the OpenSpec artifacts; workflow state derives from PR state (draft/ready, reviews, CI) instead of `agent-status:` commits; approvals drive transitions — apply on draft approval, ready-for-review on completed tasks, sync & archive on ready approval — and the human merges; proposal approval is recorded in `proposal.md` with approver and date; both containers run as non-root and refuse to start with overly permissive permissions — [change](openspec/changes/archive/2026-12-17-draft-pr-first/)
+- **SSH-signed commits** — every agent commit is signed by a key held only in the proxy container (compose secret); the proxy serves an ssh-agent-protocol socket and git's stock `ssh-keygen` signs through it via `SSH_AUTH_SOCK`, so no custom git-side client is needed — [change](openspec/changes/archive/2026-12-17-draft-pr-first/)
 - **Session compaction at stage completion** — the agent compacts an issue's Pi session at workflow stage boundaries (propose, apply) with stage-specific instructions before disposing, so later stages and review-loop reruns start from a focused summary instead of the full transcript; failures are logged and never block state commits or pushes — [change](openspec/changes/archive/2026-12-17-compact-session-on-stage-complete/)
 - **CI gate on all PRs** — the `check-archived` CI job now runs on every non-draft PR to `main` and fails while any active change exists in `openspec/changes/`, instead of depending on the `agent:archive` label — [change](openspec/changes/archive/2026-12-17-change-the-ci-gate-to-run-on-all-prs/)
+
+### Fixed
+
+- Code review fixes for the draft-pr-first change: the proxy image installs its binary outside `/root` so the non-root user can execute it; `commit.gpgSign` is enabled so commits actually sign (and fail closed without a key); post-merge cleanup now reaches merged PRs whose issues closed at merge and left the open-issue evidence scope; agent-socket connections carry a deadline so stalled clients cannot pin goroutines and file descriptors; harness fixture types are shared instead of duplicated; README and usage docs describe PR-state tracking and the human-merge archive step
 
 ## [2026.12.15]
 

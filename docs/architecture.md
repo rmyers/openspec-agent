@@ -114,7 +114,7 @@ while the worker rules are *appended* so the worker keeps the default guidance
 it needs to run git, gh, and file tools.
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.15](../CHANGELOG.md#20261215), [2026.12.16](../CHANGELOG.md#20261216)
+> revised: [2026.12.15](../CHANGELOG.md#20261215), [2026.12.17](../CHANGELOG.md#20261217)
 
 ## Polling and the Evidence Gate
 
@@ -164,7 +164,7 @@ This approach:
 - Gives the manager LLM loop rich state to reason over instead of a single scalar
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.14](../CHANGELOG.md#20261214), [2026.12.16](../CHANGELOG.md#20261216)
+> revised: [2026.12.14](../CHANGELOG.md#20261214), [2026.12.17](../CHANGELOG.md#20261217)
 
 ### 3. Proxy Service for Credential Injection
 
@@ -198,7 +198,7 @@ The proxy is a single static binary (~10MB) with no runtime dependencies. The ag
 - Full control for future middleware (rate limiting, metrics, etc.)
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.16](../CHANGELOG.md#20261216)
+> revised: [2026.12.17](../CHANGELOG.md#20261217)
 
 ### 4. Maintainer Verification
 
@@ -223,7 +223,7 @@ Benefits:
 - Compose secrets keep the signing key out of images and the repo (`secrets/` is gitignored)
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.16](../CHANGELOG.md#20261216)
+> revised: [2026.12.17](../CHANGELOG.md#20261217)
 
 ### 6. SSH Commit Signing via the Proxy's Agent Socket
 
@@ -241,7 +241,7 @@ The agent container's entrypoint configures `gpg.format=ssh`, `gpg.ssh.program=s
 
 Signing is fail-closed: if the agent socket is unreachable or the proxy's key failed to load, `ssh-keygen` fails and the commit is not created unsigned. The agent protocol is a pure signing oracle — access control is the socket's permissions (shared volume, uid 1001 in both containers) and auditing is the proxy's sign-request log; per-repo signing policy is not expressible in the protocol.
 
-> added: [2026.12.16](../CHANGELOG.md#20261216)
+> added: [2026.12.17](../CHANGELOG.md#20261217)
 
 ## Resume Safety
 
@@ -255,7 +255,7 @@ The agent is designed to be resume-safe at every step:
 6. **A PR closed without merge** ends it too: the manager records the issue as waiting and never reopens or re-delegates
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.16](../CHANGELOG.md#20261216)
+> revised: [2026.12.17](../CHANGELOG.md#20261217)
 
 ## CI Integration
 
@@ -337,7 +337,7 @@ Because a session persists across workflow stages, the agent compacts it when a 
 The summary replaces the completed stage's transcript, so subsequent stages and review-loop reruns start from a focused context instead of the full history. Compaction failures are logged and never block state commits or branch pushes; Pi's automatic threshold compaction remains the safety net for overflow within a long run. Compaction requests reuse the session's proxy-backed provider and issue attribution, so they appear in proxy logs with the issue number.
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.14](../CHANGELOG.md#20261214), [2026.12.16](../CHANGELOG.md#20261216), [2026.12.17](../CHANGELOG.md#20261217)
+> revised: [2026.12.14](../CHANGELOG.md#20261214), [2026.12.17](../CHANGELOG.md#20261217)
 
 ## Agent Memory (`memory.md`)
 
@@ -373,7 +373,7 @@ PR state, `tasks.md` checkboxes on the branch, and comment history before
 deciding actions.
 
 > added: [2026.12.14](../CHANGELOG.md#20261214)
-> revised: [2026.12.16](../CHANGELOG.md#20261216)
+> revised: [2026.12.17](../CHANGELOG.md#20261217)
 
 ## Error Handling
 
