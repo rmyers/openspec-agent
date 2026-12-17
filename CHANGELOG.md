@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The application is built through OpenSpec changes: each change is a proposal, an implementation, and an archived record of how the app was built. Every version below corresponds to one or more OpenSpec changes, linked to their archived artifacts, and documentation sections cite the version in which a feature was introduced so it can be traced back here.
 
+## [2026.12.17]
+
+### Added
+
+- **Session compaction at stage completion** — the agent compacts an issue's Pi session at workflow stage boundaries (propose, apply) with stage-specific instructions before disposing, so later stages and review-loop reruns start from a focused summary instead of the full transcript; failures are logged and never block state commits or pushes — [change](openspec/changes/archive/2026-12-17-compact-session-on-stage-complete/)
+- **CI gate on all PRs** — the `check-archived` CI job now runs on every non-draft PR to `main` and fails while any active change exists in `openspec/changes/`, instead of depending on the `agent:archive` label — [change](openspec/changes/archive/2026-12-17-change-the-ci-gate-to-run-on-all-prs/)
+
 ## [2026.12.15]
 
 ### Added

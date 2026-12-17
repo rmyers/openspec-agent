@@ -230,6 +230,7 @@ The CI gate runs on every pull request to `main` (the `check-archived` job in `.
 - Note: this test will fail until the PR is approved and the change is archived; this expected failure is intentional and is resolved by archiving the change
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
+> revised: [2026.12.17](../CHANGELOG.md#20261217)
 
 ## Configuration
 
@@ -286,8 +287,17 @@ Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 - Sessions are deleted when the PR is merged or closed
 - The `.pi/sessions/` directory is in `.gitignore`
 
+### Stage-Boundary Compaction
+
+Because a session persists across workflow stages, the agent compacts it when a stage that leaves the session alive for later stages completes:
+- **Propose**: after the proposal prompt completes (and the response is read), the agent calls `session.compact()` with propose-stage instructions before disposing
+- **Apply**: after the apply prompt completes, the agent calls `session.compact()` with apply-stage instructions before disposing
+- **Archive**: no compaction — the session directory is deleted immediately afterward by cleanup
+
+The summary replaces the completed stage's transcript, so subsequent stages and review-loop reruns start from a focused context instead of the full history. Compaction failures are logged and never block state commits or branch pushes; Pi's automatic threshold compaction remains the safety net for overflow within a long run. Compaction requests reuse the session's proxy-backed provider and issue attribution, so they appear in proxy logs with the issue number.
+
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.14](../CHANGELOG.md#20261214)
+> revised: [2026.12.17](../CHANGELOG.md#20261217)
 
 ## Agent Memory (`memory.md`)
 
@@ -331,7 +341,7 @@ The agent handles errors gracefully:
 - Reminds maintainers of next steps via GitHub comments
 - Does not automatically transition labels (human responsibility)
 
-> added: [2026.12.12-1234](../CHANGELOG.md#20261212)
+> added: [2026.12.12](../CHANGELOG.md#20261212)
 
 ## Related Documentation
 

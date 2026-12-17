@@ -9,6 +9,7 @@ import { resolve } from "path";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import {
   buildIssueAttributionHeaders,
+  buildStageCompactionInstructions,
   buildGhApiArgs,
   createAttributionExtensionFactory,
   parseAgentStatusTag,
@@ -360,5 +361,35 @@ describe("createAttributionExtensionFactory", () => {
     const headers = captureHeaders(() => {});
     assert.deepStrictEqual(headers, {});
     assert.strictEqual(headers["X-Issue-Number"], undefined);
+  });
+});
+
+describe("buildStageCompactionInstructions", () => {
+  it("returns propose-stage instructions covering the change, decisions, and task outline", () => {
+    const instructions = buildStageCompactionInstructions("propose");
+    assert.ok(instructions.includes("change created"));
+    assert.ok(instructions.includes("design decisions"));
+    assert.ok(instructions.includes("task outline"));
+  });
+
+  it("returns apply-stage instructions covering tasks, files, branch/PR state, and remaining work", () => {
+    const instructions = buildStageCompactionInstructions("apply");
+    assert.ok(instructions.includes("tasks"));
+    assert.ok(instructions.includes("files changed"));
+    assert.ok(instructions.includes("branch and PR state"));
+    assert.ok(instructions.includes("remaining work"));
+  });
+
+  it("returns distinct instructions per stage", () => {
+    assert.notStrictEqual(
+      buildStageCompactionInstructions("propose"),
+      buildStageCompactionInstructions("apply")
+    );
+  });
+
+  it("returns a non-empty string for every stage", () => {
+    for (const stage of ["propose", "apply"] as const) {
+      assert.ok(buildStageCompactionInstructions(stage).length > 0);
+    }
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "openspec-agent",
-  "version": "2026.12.15",
+  "version": "2026.12.17",
   "description": "Agent that polls a configured git repo for labeled issues and executes OpenSpec changes via the pi.dev SDK.",
   "main": "dist/index.js",
   "type": "module",
