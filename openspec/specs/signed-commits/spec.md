@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change draft-pr-first. Update Purpose after archive.
+Establishes that commits come from the real agent rather than from stolen credentials: the SSH signing secret exists only inside the proxy container, so a verified commit signature proves the committer held both the signing secret and the correct GitHub PAT (injected by the proxy) at signing time.
 
 ## Requirements
 
