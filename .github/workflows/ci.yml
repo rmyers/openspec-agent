@@ -2,40 +2,41 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [ main ]
   push:
     branches: [ main ]
 
 jobs:
   check-archived:
-    name: Check if spec is archived
+    name: Check if spec is archived (this test will fail until the PR is ready for review, approved, and the change is archived)
     runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Check if spec is archived
         run: |
-          # Check if there's an agent:archive label on the PR
-          if echo "${{ github.event.pull_request.labels.*.name }}" | grep -q "agent:archive"; then
-            echo "PR has agent:archive label, checking if spec is archived..."
+          # Archive gate: runs on every non-draft (ready for review) pull
+          # request, regardless of labels. Fails while any active change
+          # exists in openspec/changes/ (excluding archive/ and .gitkeep).
 
-            # Check if openspec/changes has any active changes
-            if [ -d "openspec/changes" ] && [ "$(ls -A openspec/changes 2>/dev/null | grep -v archive | grep -v .gitkeep)" ]; then
-              echo "ERROR: Spec is not archived. Please archive the spec before merging."
-              echo "Active changes found in openspec/changes:"
-              ls -la openspec/changes | grep -v archive | grep -v .gitkeep
-              exit 1
-            else
-              echo "✓ Spec is archived"
-            fi
+          # Check if openspec/changes has any active changes
+          if [ -d "openspec/changes" ] && [ "$(ls -A openspec/changes 2>/dev/null | grep -v archive | grep -v .gitkeep)" ]; then
+            echo "ERROR: Spec is not archived. Please archive the spec before merging."
+            echo "NOTE: this test will fail until the PR is approved and the change is archived."
+            echo "Active changes found in openspec/changes:"
+            ls -la openspec/changes | grep -v archive | grep -v .gitkeep
+            exit 1
           else
-            echo "No agent:archive label, skipping archive check"
+            echo "✓ Spec is archived"
           fi
         shell: bash
 
   test:
     name: Run tests
     runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
     steps:
       - uses: actions/checkout@v4
 
