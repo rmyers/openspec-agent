@@ -6,21 +6,31 @@ Handles the archive workflow: running the archive command via Pi SDK to merge th
 
 ## Requirements
 
-### Requirement: Run archive workflow via Pi SDK
-The agent SHALL use Pi SDK to run `/openspec-archive-change issue-<number>` when a maintainer approves the issue's pull request. Approval by a non-maintainer SHALL NOT trigger archive.
+### Requirement: Run sync and archive workflow on approval
+The agent SHALL use Pi SDK to sync the change's delta specs into the main specs and run `/openspec-archive-change issue-<number>` when a maintainer submits an unprocessed `APPROVED` review on the ready-for-review pull request, committing the artifacts to the issue branch. The agent SHALL NOT merge — the human re-approves and merges after the archive commits land. Non-maintainer approval SHALL NOT trigger archive.
 
-#### Scenario: Archive workflow merges PR
-- **WHEN** a maintainer approves the pull request for issue #42
-- **THEN** the agent runs the archive prompt which merges the PR
+#### Scenario: Approval triggers sync and archive
+- **WHEN** a maintainer approves the ready-for-review pull request for issue #42
+- **THEN** the agent runs the sync and archive workflow and commits the archived artifacts to branch `issue-42`
+
+#### Scenario: Archive workflow archives spec
+- **WHEN** the archive workflow completes
+- **THEN** the OpenSpec change is moved to the archive directory
+
+#### Scenario: Archive does not merge
+- **GIVEN** the sync and archive commits are pushed for issue #42
+- **WHEN** the agent evaluates the PR
+- **THEN** the PR remains open and unmerged, awaiting the human's re-approval and merge
+
+#### Scenario: Last-minute changes after archive
+- **GIVEN** the archive commits are pushed for issue #42
+- **WHEN** a maintainer comments requesting a last-minute change
+- **THEN** the agent addresses the request on the same branch and PR
 
 #### Scenario: Non-maintainer approval does not trigger archive
 - **GIVEN** a user not in the maintainer list approves the pull request for issue #42
 - **WHEN** the agent evaluates the PR
 - **THEN** no archive workflow runs and the approval is recorded as a note
-
-#### Scenario: Archive workflow archives spec
-- **WHEN** the archive prompt completes
-- **THEN** the OpenSpec change is moved to the archive directory
 
 ### Requirement: CI check verifies spec archived before merge
 The agent SHALL run the archive-check CI gate on every pull request targeting `main`, regardless of PR labels. The check fails while any OpenSpec change is active (not archived) in `openspec/changes/`, and its output SHALL include a note that this test will fail until the PR is approved and the change is archived.
@@ -42,13 +52,6 @@ The agent SHALL run the archive-check CI gate on every pull request targeting `m
 #### Scenario: Check output notes expected failure
 - **WHEN** the archive check runs on a pull request
 - **THEN** the output includes a note that this test will fail until the PR is approved and the change is archived
-
-### Requirement: Commit state after archive
-The agent SHALL commit the archive state with an `agent-status:` tag.
-
-#### Scenario: State committed after archive
-- **WHEN** the archive workflow completes
-- **THEN** the agent commits with message including `agent-status: archived`
 
 ### Requirement: Cleanup after PR merge
 The agent SHALL delete the local branch and session directory when the PR is merged.
