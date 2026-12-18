@@ -57,6 +57,52 @@ describe("seedMemoryFile", () => {
     assert.ok(existsSync(path));
   });
 
+  it("seeds the reacted-identifier fields for all three comment channels", () => {
+    const dir = tempSessionsDir();
+    const path = memoryFilePath(dir);
+
+    seedMemoryFile(path);
+    const content = readFileSync(path, "utf8");
+
+    assert.match(content, /last-reacted-issue-comment/);
+    assert.match(content, /last-reacted-pr-comment/);
+    assert.match(content, /last-reacted-pr-review-comment/);
+  });
+
+  it("documents that unknown reaction state is never assumed to mean already reacted", () => {
+    const dir = tempSessionsDir();
+    const path = memoryFilePath(dir);
+
+    seedMemoryFile(path);
+    const content = readFileSync(path, "utf8");
+
+    assert.match(
+      content,
+      /Unknown reaction state is never assumed to mean "already reacted"/
+    );
+  });
+
+  it("leaves existing entries with reacted fields unchanged", () => {
+    const dir = tempSessionsDir();
+    const path = memoryFilePath(dir);
+    const existing = [
+      "# Agent Memory",
+      "",
+      "## issue-42",
+      "- phase: apply",
+      "- last-reacted-issue-comment: 501",
+      "- last-reacted-pr-comment: none",
+      "- last-reacted-pr-review-comment: 3001",
+      "",
+    ].join("\n");
+    writeFileSync(path, existing, "utf8");
+
+    const created = seedMemoryFile(path);
+
+    assert.strictEqual(created, false);
+    assert.strictEqual(readFileSync(path, "utf8"), existing);
+  });
+
   it("seeds the split comment and review-decision fields", () => {
     const dir = tempSessionsDir();
     const path = memoryFilePath(dir);

@@ -23,6 +23,19 @@ fields:
 - last-processed-pr-review-comment: GitHub comment id (preferred) or timestamp
   of the newest maintainer inline pull request review comment already processed,
   or "none"
+- last-reacted-issue-comment: GitHub comment id of the newest maintainer issue
+  comment the agent has already acknowledged with a \`:eyes\: reaction, or
+  "none"
+- last-reacted-pr-comment: GitHub comment id of the newest maintainer pull
+  request conversation comment the agent has already acknowledged with a
+  \`:eyes\: reaction, or "none"
+- last-reacted-pr-review-comment: GitHub comment id of the newest maintainer
+  inline pull request review comment (or review id for a change-requesting
+  review) the agent has already acknowledged with a \`:eyes\: reaction, or
+  "none"
+- Unknown reaction state is never assumed to mean "already reacted": a missing
+  or "none" reacted field means the agent has no record of reacting, so the
+  identifier is not treated as acknowledged
 - last-review-decision: APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | none
   — the pull request review decision already processed for this issue
 - pending: agent-side work awaiting completion (a failed worker task, an

@@ -2,7 +2,7 @@
 
 ## 1. Memory fields for reaction state (src/memory.ts)
 
-- [ ] 1.1 Add `last-reacted-issue-comment`, `last-reacted-pr-comment`, and `last-reacted-pr-review-comment` fields to `MEMORY_TEMPLATE` in `src/memory.ts`, documented as GitHub comment/review ids the agent has already acknowledged with a reaction (or `"none"`), and state that unknown reaction state is never assumed to mean "already reacted"; verify with unit tests in `src/test/memory.test.ts` that the template seeds all three fields and that existing entries parse unchanged
+- [x] 1.1 Add `last-reacted-issue-comment`, `last-reacted-pr-comment`, and `last-reacted-pr-review-comment` fields to `MEMORY_TEMPLATE` in `src/memory.ts`, documented as GitHub comment/review ids the agent has already acknowledged with a reaction (or `"none"`), and state that unknown reaction state is never assumed to mean "already reacted"; verify with unit tests in `src/test/memory.test.ts` that the template seeds all three fields and that existing entries parse unchanged
 
 ## 2. Manager acknowledgement playbook (src/manager.ts)
 
