@@ -357,6 +357,16 @@ these fields:
   of the newest maintainer issue comment already processed, or `none`
 - `last-processed-pr-comment`: GitHub comment id (preferred) or timestamp of
   the newest maintainer pull request comment already processed, or `none`
+- `last-processed-pr-review-comment`: GitHub comment id (preferred) or
+  timestamp of the newest maintainer inline pull request review comment
+  already processed, or `none`
+- `last-reacted-issue-comment`: GitHub comment id of the newest maintainer
+  issue comment already acknowledged with a `:eyes:` reaction, or `none`
+- `last-reacted-pr-comment`: GitHub comment id of the newest maintainer PR
+  conversation comment already acknowledged with a `:eyes:` reaction, or `none`
+- `last-reacted-pr-review-comment`: GitHub comment id of the newest maintainer
+  inline review comment (or review id for a change-requesting review)
+  already acknowledged with a `:eyes:` reaction, or `none`
 - `last-review-decision`: `APPROVED` | `CHANGES_REQUESTED` | `REVIEW_REQUIRED`
   | `none` — the pull request review decision already processed
 - `pending`: agent-side work awaiting completion (a failed worker task, an
@@ -373,7 +383,48 @@ PR state, `tasks.md` checkboxes on the branch, and comment history before
 deciding actions.
 
 > added: [2026.12.14](../CHANGELOG.md#20261214)
-> revised: [2026.12.17](../CHANGELOG.md#20261217)
+> revised: [2026.12.17](../CHANGELOG.md#20261217), [2026.12.18](../CHANGELOG.md#20261218)
+
+## Acknowledgement and voice
+
+The agent acknowledges work the moment it picks it up, so a maintainer can
+always tell "seen" from "ignored":
+
+- **Pickup acknowledgement**: when the manager acts on an issue — a first
+  proposal, revision feedback, apply intent, or a PR change request — it adds
+  a `:eyes:` reaction to the issue or to the specific comment that triggered
+  the work, in the same cycle as the delegation and no later than the comment
+  reporting the outcome. Acknowledgement never replaces delegation and never
+  by itself justifies it.
+- **Per-comment review acknowledgement**: maintainer PR conversation comments,
+  inline review comments, and `CHANGES_REQUESTED` reviews are each reacted to
+  individually. The agent never reacts to its own comments or to
+  non-maintainer comments.
+- **Endpoints**: reactions ride the existing `gh api` passthrough through the
+  proxy with issue attribution —
+  `POST /repos/<owner>/<repo>/issues/<n>/reactions` (the issue),
+  `.../issues/comments/<id>/reactions` (issue and PR conversation comments),
+  `.../pulls/comments/<id>/reactions` (inline review comments), and
+  `.../pulls/reviews/<id>/reactions` (reviews) — each with `-f content=eyes`
+  and `-H "X-Issue-Number: <n>"`.
+- **Idempotency via memory**: each issue's memory entry records the reacted
+  identifiers (`last-reacted-issue-comment`, `last-reacted-pr-comment`,
+  `last-reacted-pr-review-comment`), so a recorded id is never re-reacted to
+  across cycles or restarts, and a re-poll posts nothing. Unknown reaction
+  state is never assumed to mean "already reacted". A failed reaction is
+  logged and never blocks or repeats the delegated work, and is not recorded
+  as processed.
+
+Responses to feedback use a friendly, lightly playful voice with exact
+technical content: the agent answers feedback point by point, naming the
+comment it answers, instead of posting generic status. When a review comment
+is incorrect or a change is declined — out of scope, unsafe, contradicting
+the spec, or requested by a non-maintainer — the response states what is
+wrong, which constraint applies (scope, specification, safety, trust rules,
+maintainer authorization), and what was done instead; the agent never refuses
+silently.
+
+> added: [2026.12.18](../CHANGELOG.md#20261218)
 
 ## Error Handling
 
