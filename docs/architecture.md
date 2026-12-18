@@ -9,7 +9,7 @@ Feature sections carry footnotes linking the CalVer releases that added or revis
 The agent processes GitHub issues through three workflow phases — **Propose** (create a proposal, open a draft PR, and gather maintainer feedback), **Apply** (implement the proposed changes with per-task commits on the same PR), and **Archive** (sync the specs and archive the change on the branch — the human re-approves and merges) — using a manager/worker architecture:
 
 - An **evidence gate** (deterministic TypeScript, no LLM) runs every poll: it collects minimal GitHub and git evidence, diffs it against the persisted evidence file, and starts a manager cycle only when new input appeared — maintainer comments, review changes, CI check status changes, PR state changes, scope changes, or manager wake-up signals. Idle polls cost one small GraphQL call and zero LLM tokens.
-- A **manager session** (fresh each cycle the gate fires, on `SMALL_MODEL_NAME`) owns the workflow business logic: it reads the global memory file plus a fresh GitHub snapshot, derives each issue's phase from memory and PR state (never from label values, never from checkpoint commits), classifies unprocessed maintainer input into bounded intent categories, decides per issue whether to delegate work, wait, or record only, and records outcomes.
+- A **manager session** (fresh each cycle the gate fires, on `SMALL_MODEL_NAME`) owns the workflow business logic: it reads the global memory file plus a snapshot carrying the previous and current evidence reports (`lastEvidence` vs `currentEvidence`), derives each issue's phase from memory and PR state (never from label values, never from checkpoint commits), classifies unprocessed maintainer input into bounded intent categories, compares the two evidence reports to decide per issue whether to delegate work, wait, run post-merge cleanup, or record only, and records outcomes.
 - **Worker sessions** (per issue, on `MODEL_NAME`) execute the actual OpenSpec workflows when the manager delegates via the `delegate_to_worker` tool.
 - A global **memory file** (`.pi/sessions/memory.md`, never committed) is the fine-grained source of truth that makes actions idempotent; the pull request itself — draft/ready state, review decision, CI status — is the coarse state record. A system-owned **evidence file** (`.pi/sessions/evidence.json`) carries the diffable evidence and the manager's wake-up signals.
 - Every commit is **SSH-signed** by a key held only in the proxy container: git's stock `ssh-keygen` signs through the proxy's ssh-agent-protocol socket (`SSH_AUTH_SOCK`), so no private key and no custom signing tooling ever enters the agent container.
@@ -117,19 +117,22 @@ it needs to run git, gh, and file tools.
 
 ### Post-merge cleanup
 
-Post-merge cleanup is manager-owned. When the evidence shows a PR merged or
-closed without merging, the poll records a cleanup target for that issue —
-TypeScript detects targets and invokes the manager, it never deletes anything
-itself — and the manager runs the cleanup playbook itself: check out `main`
+Post-merge cleanup is manager-owned and TypeScript is evidence-only: the poll
+never detects cleanup targets — it gathers deterministic evidence only — and
+the manager compares `lastEvidence` against `currentEvidence` in its snapshot
+and decides for itself which issues need cleanup. For each issue it determines
+is in scope, the manager runs the cleanup playbook itself: check out `main`
 first (git refuses to delete a branch a worktree has checked out, so the
 checkout always comes first), delete the local `issue-<n>` branch (a missing
 local branch is success, not an error), delete the issue's session directory,
 and record `cleanup: complete` in memory. Cleanup is idempotent and
-resume-safe: completed cleanups are filtered out of later polls, and a
+resume-safe: a completed cleanup never re-runs (the manager checks its own
+memory record, and a gate-quiet poll runs no manager cycle at all), and a
 partially completed cleanup (branch deleted, session not — or vice versa)
-keeps its target and finishes on the next cycle. The manager's
-destructive-action prohibition has exactly one exception: this cleanup of the
-issues listed as cleanup targets in the snapshot.
+finishes when the manager writes a wake-up signal, which fires exactly one
+follow-up cycle. The manager's destructive-action prohibition has exactly one
+exception: this cleanup of the issues the manager itself determines from the
+evidence comparison.
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
 > revised: [2026.12.15](../CHANGELOG.md#20261215), [2026.12.17](../CHANGELOG.md#20261217), [2026.12.18](../CHANGELOG.md#20261218)
@@ -151,7 +154,7 @@ The collected evidence is diffed against `evidence.json` in the session director
 
 Agent-produced changes never fire the gate: the agent's own comment ids, branch and PR head shas, draft-to-ready transitions it performed, and review approvals dismissed by its own pushes (the repository requires review after changes) are outputs, not input. An idle poll costs one small GraphQL call and zero LLM tokens; it logs one line and rewrites the evidence file.
 
-Manager wake-up signals live under the `signals` key of the evidence file — the manager writes them for agent-side continuation (a failed worker, pending work it still owes, an apply intent awaiting a proposal). The system rewrites the file with observed evidence *before* each manager cycle, so a signal fires exactly one follow-up cycle even when GitHub itself is unchanged, and the manager snapshot carries both the fresh evidence and any signals from the previous file.
+Manager wake-up signals live under the `signals` key of the evidence file — the manager writes them for agent-side continuation (a failed worker, pending work it still owes, an apply intent awaiting a proposal, an incomplete post-merge cleanup). The system rewrites the file with observed evidence *before* each manager cycle, so a signal fires exactly one follow-up cycle even when GitHub itself is unchanged, and the manager snapshot carries the evidence pair (`lastEvidence` and `currentEvidence`) plus any signals from the previous file.
 
 > added: [2026.12.15](../CHANGELOG.md#20261215)
 
@@ -269,8 +272,8 @@ The agent is designed to be resume-safe at every step:
 2. **On restart**, the manager reads `memory.md` plus the snapshot (PR state: draft/ready, review decision, CI status) to determine what work remains
 3. **If memory.md is lost**, the manager reconstructs issue entries from PR state, `tasks.md` checkboxes on the branch, and comment history before deciding
 4. **If local files are lost**, the agent can re-clone and read state from remote
-5. **A merged PR** ends the workflow: the poll that observes the merge records a cleanup target, and the manager performs post-merge cleanup itself — checking out `main`, deleting the local branch (worktree-safe; a missing branch is success), and deleting the session directory — then records `cleanup: complete` in memory, so repeated polls neither re-run nor error and a partial cleanup finishes on the next cycle (see [Post-merge cleanup](#post-merge-cleanup))
-6. **A PR closed without merge** ends it too: the manager records the issue as waiting and never reopens or re-delegates; if the PR is listed as a cleanup target, the same cleanup playbook runs
+5. **A merged PR** ends the workflow: the manager spots the merge by comparing `lastEvidence` against `currentEvidence` and performs post-merge cleanup itself — checking out `main`, deleting the local branch (worktree-safe; a missing branch is success), and deleting the session directory — then records `cleanup: complete` in memory, so repeated polls neither re-run nor error and a partial cleanup finishes when the manager writes a wake-up signal (see [Post-merge cleanup](#post-merge-cleanup))
+6. **A PR closed without merge** ends it too: the manager records the issue as waiting and never reopens or re-delegates; if its evidence comparison shows the issue needs cleanup, the same playbook runs
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
 > revised: [2026.12.17](../CHANGELOG.md#20261217), [2026.12.18](../CHANGELOG.md#20261218)
@@ -342,7 +345,7 @@ This enables observability into which issues/branches are making requests and he
 Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 - Sessions are isolated per issue
 - Session state persists across agent restarts
-- Sessions are deleted by the manager as part of post-merge cleanup, once a poll observes the issue's PR merged or closed without merge (manager-owned cleanup — see [Post-merge cleanup](#post-merge-cleanup))
+- Sessions are deleted by the manager as part of post-merge cleanup, once the manager's evidence comparison shows the issue's PR merged or closed without merge (manager-owned cleanup — see [Post-merge cleanup](#post-merge-cleanup))
 - The `.pi/sessions/` directory is in `.gitignore`
 
 ### Stage-Boundary Compaction
@@ -389,7 +392,8 @@ these fields:
   | `none` — the pull request review decision already processed
 - `cleanup`: post-merge cleanup state — `complete` when the local branch and
   session directory are gone, a description of what remains when cleanup is
-  partially done (the next cycle finishes it), or `none`
+  partially done (the manager writes a wake-up signal so the next cycle
+  finishes it), or `none`
 - `pending`: agent-side work awaiting completion (a failed worker task, an
   unfinished retry, an apply intent awaiting a proposal), or `none` —
   maintainer-side steps such as review are never pending and never justify
