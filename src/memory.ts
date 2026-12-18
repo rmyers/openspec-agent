@@ -38,6 +38,8 @@ fields:
   identifier is not treated as acknowledged
 - last-review-decision: APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | none
   — the pull request review decision already processed for this issue
+- cleanup: post-merge cleanup state — "complete" once the issue's local
+  branch and session are cleaned up, or "none"
 - pending: agent-side work awaiting completion (a failed worker task, an
   unfinished retry), or "none" — maintainer-side steps such as review are
   never pending and never justify delegating work

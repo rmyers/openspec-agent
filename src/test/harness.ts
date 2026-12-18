@@ -122,6 +122,20 @@ export class TestHarness {
       cwd: this.repoDir,
       stdio: "pipe",
     });
+    // Post-merge cleanup checks out `main` before deleting an issue branch,
+    // so the default branch must be named `main` regardless of the host's
+    // git init.defaultBranch setting.
+    const current = execFileSync(
+      "git",
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+      { cwd: this.repoDir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }
+    ).trim();
+    if (current !== "main") {
+      execFileSync("git", ["branch", "-m", "main"], {
+        cwd: this.repoDir,
+        stdio: "pipe",
+      });
+    }
   }
 
   async start(): Promise<string> {

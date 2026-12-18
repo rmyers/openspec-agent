@@ -555,10 +555,11 @@ describe("Manager loop integration", () => {
     }
   });
 
-  it("cleans up the branch and session when the PR is merged", async () => {
-    // Post-merge cleanup is system-owned: a poll that observes a merged PR
-    // deletes the local branch and session directory, never on manager
-    // initiative.
+  it("hands a merged PR to the manager as evidence and runs a manager cycle without deleting anything itself", async () => {
+    // Post-merge cleanup is manager-owned: the poll gathers deterministic
+    // evidence only, the snapshot carries lastEvidence and currentEvidence,
+    // and TypeScript detects no cleanup target and deletes no branch and no
+    // session directory.
     const harness = new TestHarness();
     await harness.start();
     try {
@@ -581,7 +582,7 @@ describe("Manager loop integration", () => {
       );
       harness.managerTurns = [
         {
-          text: "Issue 42: PR merged; cleanup is handled by the system. No action.",
+          text: "Issue 42: PR merged; running the cleanup playbook for the branch and session.",
         },
       ];
       await harness.applyState();
@@ -589,21 +590,227 @@ describe("Manager loop integration", () => {
       const agent = new Agent(harness.agentConfig());
       await agent.testPollOnce();
 
-      const branchGone = (() => {
+      const managerRequests = await harness.managerRequests();
+      assert.ok(
+        managerRequests.length >= 1,
+        "a manager cycle must run when the gate fires on merged-PR evidence"
+      );
+      const systemPrompt = managerRequests[0].systemPrompt;
+      assert.match(systemPrompt, /"lastEvidence"/);
+      assert.match(systemPrompt, /"currentEvidence"/);
+      assert.match(
+        systemPrompt,
+        /"merged": true/,
+        "the fresh evidence must carry the merged PR for the manager to compare"
+      );
+
+      // TypeScript performed no deletion: the branch and the session survive
+      // for the manager to clean up.
+      const branchStillThere = (() => {
         try {
-          execFileSync("git", ["show-ref", "--verify", "--quiet", "refs/heads/issue-42"], {
-            cwd: harness.repoDir,
-            stdio: "pipe",
-          });
-          return false;
-        } catch {
+          execFileSync(
+            "git",
+            ["show-ref", "--verify", "--quiet", "refs/heads/issue-42"],
+            { cwd: harness.repoDir, stdio: "pipe" }
+          );
           return true;
+        } catch {
+          return false;
         }
       })();
-      assert.ok(branchGone, "the local issue branch must be deleted after merge");
       assert.ok(
-        !existsSync(join(harness.sessionsDir, "42")),
-        "the session directory must be deleted after merge"
+        branchStillThere,
+        "TS must not delete the local branch — the manager owns cleanup"
+      );
+      assert.ok(
+        existsSync(join(harness.sessionsDir, "42")),
+        "TS must not delete the session directory — the manager owns cleanup"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("runs no manager cycle on a gate-quiet poll; wake-up signals resume pending cleanup", async () => {
+    // TypeScript gathers evidence only: when the evidence gate is quiet, no
+    // manager cycle runs — even with a merged PR outstanding. A pending
+    // cleanup resumes through the manager's own wake-up signals, which fire
+    // the gate on the next poll.
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [];
+      harness.github.pullRequests = [
+        draftPRFixture({
+          state: "MERGED",
+          merged: true,
+          isDraft: false,
+          reviewDecision: "APPROVED",
+        }),
+      ];
+      harness.createIssueBranch(42);
+      harness.managerTurns = [
+        { text: "Issue 42: PR merged; cleanup recorded, signal written for the remainder." },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      // Poll 1: bootstrap evidence, gate fires — manager cycle #1 runs.
+      await agent.testPollOnce();
+
+      // The manager wakes itself for an incomplete cleanup by writing a
+      // wake-up signal; the next poll fires on the signal even though GitHub
+      // state is unchanged.
+      const evidencePath = join(harness.sessionsDir, "evidence.json");
+      const evidence = JSON.parse(readFileSync(evidencePath, "utf8")) as {
+        signals?: Record<string, string>;
+      };
+      evidence.signals = { "42": "cleanup: session pending" };
+      writeFileSync(evidencePath, JSON.stringify(evidence, null, 2), "utf8");
+      await agent.testPollOnce();
+
+      // Poll 3: the system dropped the signal when it rewrote the file and
+      // the evidence is unchanged, so the gate stays quiet — TypeScript
+      // interprets nothing and runs no manager cycle.
+      await agent.testPollOnce();
+
+      // Exactly two cycles: the bootstrap and the signal-driven follow-up.
+      // A gate-quiet poll with a merged PR outstanding runs none.
+      const managerRequests = await harness.managerRequests();
+      assert.strictEqual(
+        managerRequests.length,
+        2,
+        "only the bootstrap and the wake-up signal may run manager cycles"
+      );
+
+      const branchStillThere = (() => {
+        try {
+          execFileSync(
+            "git",
+            ["show-ref", "--verify", "--quiet", "refs/heads/issue-42"],
+            { cwd: harness.repoDir, stdio: "pipe" }
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      assert.ok(
+        branchStillThere,
+        "TS must not delete the local branch — the manager owns cleanup"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("does not re-run cleanup once memory records it complete", async () => {
+    // Resume safety: the manager records `cleanup: complete` in memory and
+    // never re-runs a completed cleanup. TypeScript runs no manager cycle on
+    // gate-quiet polls at all — it interprets nothing — so a completed
+    // cleanup can never re-run on a later poll.
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [];
+      harness.github.pullRequests = [
+        draftPRFixture({
+          state: "MERGED",
+          merged: true,
+          isDraft: false,
+          reviewDecision: "APPROVED",
+        }),
+      ];
+      harness.createIssueBranch(42);
+      harness.managerTurns = [
+        { text: "Issue 42: PR merged; cleanup complete recorded in memory." },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      // Poll 1: bootstrap evidence, gate fires — manager cycle #1 runs.
+      await agent.testPollOnce();
+
+      // The manager records the completed cleanup in memory.
+      writeFileSync(
+        join(harness.sessionsDir, "memory.md"),
+        "# Agent Memory\n\n## issue-42\n" +
+          "- phase: waiting\n" +
+          "- cleanup: complete\n" +
+          "- pending: none\n",
+        "utf8"
+      );
+
+      // Poll 2: identical evidence (gate quiet) — no manager cycle runs, so
+      // the completed cleanup can never re-run.
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.strictEqual(
+        managerRequests.length,
+        1,
+        "a completed cleanup must not re-run on later polls"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("resumes a partially completed cleanup via the manager's wake-up signal", async () => {
+    // Resume safety: a partially completed cleanup (branch deleted, session
+    // not — or vice versa) is recorded in memory, and the manager writes a
+    // wake-up signal so the next cycle finishes it — TypeScript tracks no
+    // cleanup target itself.
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [];
+      harness.github.pullRequests = [
+        draftPRFixture({
+          state: "MERGED",
+          merged: true,
+          isDraft: false,
+          reviewDecision: "APPROVED",
+        }),
+      ];
+      harness.createIssueBranch(42);
+      harness.managerTurns = [
+        { text: "Issue 42: PR merged; cleanup started." },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      // The manager recorded a partial cleanup: the branch is gone, the
+      // session directory is not.
+      writeFileSync(
+        join(harness.sessionsDir, "memory.md"),
+        "# Agent Memory\n\n## issue-42\n" +
+          "- phase: waiting\n" +
+          "- cleanup: branch deleted, session pending\n" +
+          "- pending: none\n",
+        "utf8"
+      );
+
+      // The manager wrote a wake-up signal for the remainder; the next poll
+      // fires on the signal and finishes the cleanup.
+      const evidencePath = join(harness.sessionsDir, "evidence.json");
+      const evidence = JSON.parse(readFileSync(evidencePath, "utf8")) as {
+        signals?: Record<string, string>;
+      };
+      evidence.signals = { "42": "cleanup: session pending" };
+      writeFileSync(evidencePath, JSON.stringify(evidence, null, 2), "utf8");
+
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.ok(
+        managerRequests.length >= 2,
+        "the wake-up signal must run the follow-up cycle that finishes cleanup"
       );
     } finally {
       await harness.close();

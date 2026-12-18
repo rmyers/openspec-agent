@@ -52,7 +52,7 @@ export interface Evidence {
   issues: Record<string, EvidenceIssue>;
   // Merged PR branches whose issues are outside the open-issue scope: a merged
   // PR closes its linked issue ("Resolves #<n>"), so the issue drops out of
-  // the query and its PR would otherwise be invisible to post-merge cleanup.
+  // the query and its PR would otherwise be invisible in the evidence report.
   // Ephemeral — derived per poll and never persisted in the evidence file.
   mergedBranches?: Record<string, EvidencePR>;
 }
@@ -302,7 +302,7 @@ export function parseEvidenceResponse(response: unknown): Evidence {
 
   // A merged PR closes its linked issue, which drops the issue out of the
   // open-issue scope above. Report merged PR branches whose issues are no
-  // longer in scope so post-merge cleanup can still run for them.
+  // longer in scope so the evidence report still covers ended workflows.
   const mergedBranches: Record<string, EvidencePR> = {};
   for (const [branch, pr] of prsByBranch) {
     if (!pr.merged) {

@@ -16,6 +16,7 @@ import {
   type WorkerSession,
 } from "../manager.js";
 import { buildProviderModelIds, type Issue } from "../agent.js";
+import type { Evidence } from "../evidence.js";
 
 interface StubSession extends WorkerSession {
   calls: string[];
@@ -374,6 +375,43 @@ describe("buildSnapshot", () => {
     });
     assert.strictEqual(snapshot.issues.length, 1);
     assert.strictEqual(snapshot.issues[0].number, 42);
+  });
+
+  it("carries the evidence pair into the snapshot", () => {
+    const lastEvidence: Evidence = {
+      version: 3,
+      issues: {
+        "42": {
+          labels: ["agent"],
+          comments: [],
+          prComments: [],
+          branch: { localSha: null, remoteSha: null },
+          pr: null,
+        },
+      },
+    };
+    const currentEvidence: Evidence = { version: 3, issues: {} };
+    const snapshot = buildSnapshot({
+      issues: [makeIssue({ number: 42, labels: ["agent"] })],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+      lastEvidence,
+      currentEvidence,
+    });
+    assert.strictEqual(snapshot.lastEvidence, lastEvidence);
+    assert.strictEqual(snapshot.currentEvidence, currentEvidence);
+  });
+
+  it("defaults the evidence pair to null", () => {
+    const snapshot = buildSnapshot({
+      issues: [],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+    assert.strictEqual(snapshot.lastEvidence, null);
+    assert.strictEqual(snapshot.currentEvidence, null);
   });
 
   it("carries PR fields from the fresh evidence", () => {
@@ -773,12 +811,15 @@ describe("buildManagerSystemPrompt", () => {
       agentLogin: "bot",
       issues: [],
       memory: "# Agent Memory",
+      lastEvidence: null,
+      currentEvidence: null,
     },
     githubOwner: "test",
     githubRepo: "test-repo",
     proxyUrl: "http://proxy:8080",
     memoryPath: "/data/.pi/sessions/memory.md",
     evidencePath: "/data/.pi/sessions/evidence.json",
+    sessionsDir: "/data/.pi/sessions",
   });
 
   it("encodes the decision rules", () => {
@@ -1086,6 +1127,66 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /never delete branches, PRs, or sessions/);
     assert.match(prompt, /Force-pushing an issue's own feature branch is allowed/);
     assert.match(prompt, /Never force-push or modify `main`/);
+  });
+
+  it("narrows the destructive-action rule to manager-decided post-merge cleanup", () => {
+    assert.match(
+      prompt,
+      /The single exception is post-merge cleanup of issues whose workflow has ended/
+    );
+    assert.match(prompt, /you decide what to clean up and how/);
+  });
+
+  it("encodes the evidence comparison the manager performs itself", () => {
+    assert.match(
+      prompt,
+      /## Evidence comparison \(lastEvidence vs currentEvidence\)/
+    );
+    assert.match(
+      prompt,
+      /`lastEvidence` — the previous poll's persisted report/
+    );
+    assert.match(
+      prompt,
+      /`currentEvidence` — this poll's fresh report/
+    );
+    assert.match(prompt, /The system does not interpret them for you/);
+    assert.match(
+      prompt,
+      /Start by diffing `lastEvidence` against `currentEvidence`/
+    );
+  });
+
+  it("encodes the brief post-merge cleanup guidance", () => {
+    assert.match(prompt, /## Post-merge cleanup/);
+    // The purpose is disk hygiene on a docker image with a local volume.
+    assert.match(prompt, /disk hygiene/);
+    assert.match(prompt, /docker image with a local volume/);
+    assert.match(prompt, /pulled from origin again/);
+    // The session directory location is context — cleanup targets exist.
+    assert.match(prompt, /\/data\/\.pi\/sessions\/<number>\//);
+    // The manager figures out the mechanics itself; no step-by-step
+    // deletion instructions are given.
+    assert.match(prompt, /figure out the mechanics yourself/);
+    assert.doesNotMatch(prompt, /git branch -D/);
+    assert.doesNotMatch(prompt, /git checkout main/);
+    // Cleanup is manager-owned and scoped to ended workflows only.
+    assert.match(prompt, /never delegate the cleanup to a worker/);
+    assert.match(
+      prompt,
+      /Never clean up an issue whose workflow has not ended/
+    );
+    assert.match(prompt, /cleanup: complete/);
+  });
+
+  it("keeps the cleanup scoped: no other destructive action is permitted", () => {
+    // The cleanup exception never generalizes: trust rule 8 still forbids
+    // every other destructive action.
+    assert.match(prompt, /never delete branches, PRs, or sessions/);
+    assert.match(
+      prompt,
+      /Never clean up an issue whose workflow has not ended/
+    );
   });
 
   it("includes the reconstruct-on-loss instruction", () => {

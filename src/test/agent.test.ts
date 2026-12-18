@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "dotenv";
@@ -252,6 +252,40 @@ describe("readBranchEvidence", () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe("agent.ts destructive-action boundary", () => {
+  it("performs no branch or session deletion itself", () => {
+    // Post-merge cleanup is manager-owned: TypeScript gathers deterministic
+    // evidence only and the manager decides every action. The source must
+    // carry no raw branch or session deletion actions and no detection or
+    // transition logic.
+    const source = readFileSync(
+      new URL("../../src/agent.ts", import.meta.url),
+      "utf8"
+    );
+    assert.ok(!source.includes("branch -D"), "agent.ts must not delete branches");
+    assert.ok(
+      !source.includes("rm -rf"),
+      "agent.ts must not delete session directories via the shell"
+    );
+    assert.ok(
+      !source.includes("rmSync"),
+      "agent.ts must not delete session directories via fs"
+    );
+    assert.ok(
+      !source.includes("cleanupAfterMerge"),
+      "the TS-side cleanup path is gone: the manager owns post-merge cleanup"
+    );
+    assert.ok(
+      !source.includes("detectCleanupTargets"),
+      "agent.ts gathers evidence only — no cleanup detection logic"
+    );
+    assert.ok(
+      !source.includes("cleanupTargets"),
+      "agent.ts computes no cleanup targets — the manager decides them from the evidence comparison"
+    );
   });
 });
 

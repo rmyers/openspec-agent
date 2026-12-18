@@ -231,27 +231,17 @@ export class Agent {
     this.running = false;
   }
 
-  // pollOnce runs one evidence-gated cycle: collect minimal evidence, clean
-  // up merged issues, diff the evidence against the persisted file, and run
-  // the manager LLM cycle only when the gate fires. The observed evidence is
-  // written before the manager cycle so manager-written wake-up signals
-  // persist until the next poll's rewrite.
+  // pollOnce runs one evidence-gated cycle: collect the deterministic
+  // evidence report, diff it against the persisted file via the gate, and run
+  // the manager LLM cycle when the gate fires. TypeScript interprets nothing:
+  // the snapshot carries the previous report (lastEvidence) and the fresh one
+  // (currentEvidence), and the manager compares them to decide every action —
+  // delegations, waits, and post-merge cleanup targets alike. The observed
+  // evidence is written before the manager cycle so manager-written wake-up
+  // signals persist until the next poll's rewrite.
   private async pollOnce(): Promise<void> {
     const agentLogin = await this.resolveAgentLogin();
     const { evidence: fresh, branches } = this.collectEvidence();
-
-    // Post-merge cleanup is deterministic and system-owned: a merged PR ends
-    // the workflow for its issue regardless of the gate. A merged PR closes
-    // its linked issue, which drops the issue out of the open-issue scope, so
-    // cleanup also covers merged branches the parser reports outside `issues`.
-    for (const [key, issue] of Object.entries(fresh.issues)) {
-      if (issue.pr?.merged) {
-        await this.cleanupAfterMerge(Number(key));
-      }
-    }
-    for (const key of Object.keys(fresh.mergedBranches ?? {})) {
-      await this.cleanupAfterMerge(Number(key));
-    }
 
     const evidencePath = evidenceFilePath(this.config.sessionsDir);
     const previous = readEvidenceFile(evidencePath);
@@ -269,10 +259,12 @@ export class Agent {
     }
 
     console.log(`Poll fired: ${decision.reasons.join("; ")}`);
+
+    const memoryPath = memoryFilePath(this.config.sessionsDir);
+    seedMemoryFile(memoryPath);
+    const memory = readMemoryFile(memoryPath);
+
     const issues = await this.fetchIssues();
-    const path = memoryFilePath(this.config.sessionsDir);
-    seedMemoryFile(path);
-    const memory = readMemoryFile(path);
     const branchStates: Record<number, BranchState> = {};
     for (const issue of issues) {
       if (isInScopeIssue(issue.labels)) {
@@ -288,6 +280,8 @@ export class Agent {
       branchStates,
       signals: previous?.signals,
       evidence: fresh,
+      lastEvidence: previous,
+      currentEvidence: fresh,
     });
     writeEvidenceFile(evidencePath, fresh);
     await this.runManagerCycle(snapshot);
@@ -347,6 +341,7 @@ export class Agent {
       proxyUrl: this.config.proxyUrl,
       memoryPath: resolve(memoryFilePath(this.config.sessionsDir)),
       evidencePath: resolve(evidenceFilePath(this.config.sessionsDir)),
+      sessionsDir: resolve(this.config.sessionsDir),
     });
 
     const { runtime, managerModel } = await this.createModelRuntime();
@@ -570,51 +565,6 @@ export class Agent {
       );
     }
     return model;
-  }
-
-  // cleanupAfterMerge is the TS-gated post-merge mechanism: it runs when a
-  // poll observes a merged PR for an issue, never on manager initiative. It
-  // is idempotent and silent when there is nothing left to clean up — merged
-  // PRs stay merged, so later polls must not log or error.
-  private async cleanupAfterMerge(issueNumber: number): Promise<void> {
-    const branchName = `issue-${issueNumber}`;
-    const sessionDir = join(this.config.sessionsDir, String(issueNumber));
-
-    let branchExists = false;
-    try {
-      execSync(`git show-ref --verify --quiet refs/heads/${branchName}`, {
-        cwd: this.config.repoPath,
-        stdio: "pipe",
-      });
-      branchExists = true;
-    } catch {
-      branchExists = false;
-    }
-    if (!branchExists && !existsSync(sessionDir)) {
-      return;
-    }
-
-    try {
-      // Delete local branch
-      execSync(`git branch -D ${branchName}`, {
-        cwd: this.config.repoPath,
-        encoding: "utf8",
-      });
-      console.log(`Deleted local branch ${branchName}`);
-    } catch (err) {
-      console.log(`Branch ${branchName} may not exist locally`);
-    }
-
-    try {
-      // Delete session directory
-      execSync(`rm -rf ${sessionDir}`, {
-        cwd: this.config.repoPath,
-        encoding: "utf8",
-      });
-      console.log(`Deleted session directory ${sessionDir}`);
-    } catch (err) {
-      console.log(`Session directory ${sessionDir} may not exist`);
-    }
   }
 }
 
