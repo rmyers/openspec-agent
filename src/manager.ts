@@ -198,6 +198,16 @@ export interface BranchState {
   exists: boolean;
 }
 
+// CleanupTarget marks an issue whose workflow has ended and whose local branch
+// and session directory need post-merge cleanup. The TypeScript side only
+// detects these targets and hands them to the manager; the manager performs
+// the cleanup itself (check out main, delete the branch, delete the session).
+export interface CleanupTarget {
+  issueNumber: number;
+  // "merged": the PR was merged; "closed": the PR was closed without merging.
+  reason: "merged" | "closed";
+}
+
 export interface ManagerSnapshot {
   agentLogin: string;
   issues: SnapshotIssue[];
@@ -206,6 +216,10 @@ export interface ManagerSnapshot {
   // evidence file; the system drops them when it rewrites the file before
   // this cycle, so each signal fires exactly one follow-up cycle.
   signals?: Record<string, string>;
+  // Issues whose PR was merged or closed without merging: the manager runs
+  // the post-merge cleanup playbook for each (see the cleanup playbook in the
+  // system prompt). Always present, possibly empty.
+  cleanupTargets: CleanupTarget[];
 }
 
 export interface SnapshotInput {
@@ -217,6 +231,8 @@ export interface SnapshotInput {
   signals?: Record<string, string>;
   // Fresh evidence for this poll: supplies the per-issue PR fields.
   evidence?: Evidence;
+  // Cleanup targets detected by the poll: merged or closed-without-merge PRs.
+  cleanupTargets?: CleanupTarget[];
 }
 
 // classifyCommentRole assigns a comment author to maintainer, agent (the
@@ -297,6 +313,7 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
       input.memory ??
       "(memory file missing or corrupted — reconstruct issue entries from the snapshot (PR state, comments) and the branch tasks.md before deciding)",
     signals: input.signals,
+    cleanupTargets: input.cleanupTargets ?? [],
   };
 }
 

@@ -1,5 +1,5 @@
 import { execSync, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   createAgentSession,
@@ -20,6 +20,7 @@ import {
   MANAGER_CYCLE_INSTRUCTION,
   resolveManagerModelName,
   type BranchState,
+  type CleanupTarget,
   type ManagerSnapshot,
   type ManagerToolDeps,
   type WorkerSession,
@@ -204,103 +205,34 @@ export function readBranchEvidence(
   };
 }
 
-// IssueCleanupOutcome reports the result of one post-merge cleanup attempt
-// for a single issue. `branchGone`/`sessionGone` are true when the artifact is
-// absent after the attempt — deleted by this attempt or already missing. `acted`
-// is true only when this attempt deleted something, so repeat cycles over an
-// already-clean state stay silent. `error` is non-null when the attempt could
-// not complete, so a later cycle can retry.
-export interface IssueCleanupOutcome {
-  issueNumber: number;
-  branchGone: boolean;
-  sessionGone: boolean;
-  acted: boolean;
-  error: string | null;
-}
-
-// cleanupIssueBranch performs worktree-safe post-merge cleanup for one issue:
-// delete the local branch `issue-<n>` and the session directory. Git refuses to
-// delete a branch checked out by a worktree ("cannot delete branch ... used by
-// worktree"), so when the repository clone is on the issue branch it checks out
-// `main` first. A local branch that does not exist is success, not an error —
-// cleanup is idempotent and silent on repeat cycles. Kept as a plain function
-// so it can be unit-tested against a throwaway repository.
-export function cleanupIssueBranch(
-  repoPath: string,
-  sessionsDir: string,
-  issueNumber: number
-): IssueCleanupOutcome {
-  const branchName = `issue-${issueNumber}`;
-  const sessionDir = join(sessionsDir, String(issueNumber));
-  const outcome: IssueCleanupOutcome = {
-    issueNumber,
-    branchGone: false,
-    sessionGone: false,
-    acted: false,
-    error: null,
-  };
-
-  const gitOk = (command: string): boolean => {
-    try {
-      execSync(`git ${command}`, { cwd: repoPath, stdio: "pipe" });
-      return true;
-    } catch {
-      return false;
+// detectCleanupTargets lists the issues whose workflow has ended and whose
+// local branch and session directory need post-merge cleanup: an issue whose
+// PR was merged, or closed without merging. A merged PR closes its linked
+// issue, which drops the issue out of the open-issue scope, so the parser's
+// mergedBranches records are included as well. Detection only — the manager
+// performs the cleanup; TypeScript never deletes branches or sessions itself.
+// Kept pure so it can be unit-tested without GitHub or the SDK.
+export function detectCleanupTargets(evidence: Evidence): CleanupTarget[] {
+  const targets = new Map<number, CleanupTarget>();
+  for (const [key, issue] of Object.entries(evidence.issues)) {
+    const pr = issue.pr;
+    if (!pr) {
+      continue;
     }
-  };
-
-  const branchExists = gitOk(`show-ref --verify --quiet refs/heads/${branchName}`);
-  const sessionExists = existsSync(sessionDir);
-
-  // Nothing left to clean up: idempotent success, no action, no log.
-  if (!branchExists && !sessionExists) {
-    outcome.branchGone = true;
-    outcome.sessionGone = true;
-    return outcome;
+    const issueNumber = Number(key);
+    if (pr.merged) {
+      targets.set(issueNumber, { issueNumber, reason: "merged" });
+    } else if (pr.state === "CLOSED" && !pr.merged) {
+      targets.set(issueNumber, { issueNumber, reason: "closed" });
+    }
   }
-
-  if (branchExists) {
-    // Never ask the worktree to delete the branch it has checked out: move
-    // the worktree to `main` first, or git refuses the deletion.
-    const current = execSync("git rev-parse --abbrev-ref HEAD", {
-      cwd: repoPath,
-      encoding: "utf8",
-      stdio: ["pipe", "pipe", "pipe"],
-    }).trim();
-    if (current === branchName && !gitOk("checkout main")) {
-      outcome.error = `cannot check out main: branch ${branchName} is checked out by the worktree`;
-      return outcome;
+  for (const key of Object.keys(evidence.mergedBranches ?? {})) {
+    const issueNumber = Number(key);
+    if (!targets.has(issueNumber)) {
+      targets.set(issueNumber, { issueNumber, reason: "merged" });
     }
-    if (gitOk(`branch -D ${branchName}`)) {
-      outcome.branchGone = true;
-      outcome.acted = true;
-    } else if (gitOk(`show-ref --verify --quiet refs/heads/${branchName}`)) {
-      // The branch survived the delete (e.g. still used by a worktree): a
-      // retryable failure, not success.
-      outcome.error = `cannot delete local branch ${branchName}`;
-      return outcome;
-    } else {
-      // The branch vanished between the check and the delete: success.
-      outcome.branchGone = true;
-    }
-  } else {
-    // A missing local branch is already-clean: success, not an error.
-    outcome.branchGone = true;
   }
-
-  if (sessionExists) {
-    try {
-      rmSync(sessionDir, { recursive: true, force: true });
-      outcome.sessionGone = true;
-      outcome.acted = true;
-    } catch {
-      outcome.error = `cannot delete session directory ${sessionDir}`;
-    }
-  } else {
-    outcome.sessionGone = true;
-  }
-
-  return outcome;
+  return [...targets.values()];
 }
 
 export class Agent {
@@ -330,27 +262,22 @@ export class Agent {
     this.running = false;
   }
 
-  // pollOnce runs one evidence-gated cycle: collect minimal evidence, clean
-  // up merged issues, diff the evidence against the persisted file, and run
-  // the manager LLM cycle only when the gate fires. The observed evidence is
-  // written before the manager cycle so manager-written wake-up signals
-  // persist until the next poll's rewrite.
+  // pollOnce runs one evidence-gated cycle: collect minimal evidence, detect
+  // post-merge cleanup targets, diff the evidence against the persisted file,
+  // and run the manager LLM cycle when the gate fires or when cleanup targets
+  // remain. Cleanup is detection-only in TypeScript: merged/closed PRs are
+  // passed to the manager as cleanup targets, and a manager cycle runs for
+  // them even when the evidence gate would not otherwise fire. The observed
+  // evidence is written before the manager cycle so manager-written wake-up
+  // signals persist until the next poll's rewrite.
   private async pollOnce(): Promise<void> {
     const agentLogin = await this.resolveAgentLogin();
     const { evidence: fresh, branches } = this.collectEvidence();
 
-    // Post-merge cleanup is deterministic and system-owned: a merged PR ends
-    // the workflow for its issue regardless of the gate. A merged PR closes
-    // its linked issue, which drops the issue out of the open-issue scope, so
-    // cleanup also covers merged branches the parser reports outside `issues`.
-    for (const [key, issue] of Object.entries(fresh.issues)) {
-      if (issue.pr?.merged) {
-        await this.cleanupAfterMerge(Number(key));
-      }
-    }
-    for (const key of Object.keys(fresh.mergedBranches ?? {})) {
-      await this.cleanupAfterMerge(Number(key));
-    }
+    // Post-merge cleanup is manager-owned: a merged or closed-without-merge
+    // PR ends the workflow for its issue, and the manager deletes the local
+    // branch and session directory. TypeScript only detects the targets.
+    const cleanupTargets = detectCleanupTargets(fresh);
 
     const evidencePath = evidenceFilePath(this.config.sessionsDir);
     const previous = readEvidenceFile(evidencePath);
@@ -359,7 +286,7 @@ export class Agent {
       agentLogin,
     });
 
-    if (!decision.fire) {
+    if (!decision.fire && cleanupTargets.length === 0) {
       console.log(
         `Poll skipped: evidence gate found no new input (${Object.keys(fresh.issues).length} in-scope issue(s))`
       );
@@ -367,7 +294,14 @@ export class Agent {
       return;
     }
 
-    console.log(`Poll fired: ${decision.reasons.join("; ")}`);
+    if (decision.fire) {
+      console.log(`Poll fired: ${decision.reasons.join("; ")}`);
+    } else {
+      console.log(
+        `Poll: evidence gate quiet, but ${cleanupTargets.length} cleanup target(s) need a manager cycle`
+      );
+    }
+
     const issues = await this.fetchIssues();
     const path = memoryFilePath(this.config.sessionsDir);
     seedMemoryFile(path);
@@ -387,6 +321,7 @@ export class Agent {
       branchStates,
       signals: previous?.signals,
       evidence: fresh,
+      cleanupTargets,
     });
     writeEvidenceFile(evidencePath, fresh);
     await this.runManagerCycle(snapshot);
@@ -669,33 +604,6 @@ export class Agent {
       );
     }
     return model;
-  }
-
-  // cleanupAfterMerge is the TS-gated post-merge mechanism: it runs when a
-  // poll observes a merged PR for an issue, never on manager initiative. It is
-  // idempotent and silent when there is nothing left to clean up — merged PRs
-  // stay merged, so later polls must not log or error.
-  private async cleanupAfterMerge(issueNumber: number): Promise<void> {
-    const outcome = cleanupIssueBranch(
-      this.config.repoPath,
-      this.config.sessionsDir,
-      issueNumber
-    );
-    if (outcome.error) {
-      console.log(
-        `Post-merge cleanup for issue #${issueNumber} incomplete: ${outcome.error}`
-      );
-      return;
-    }
-    if (!outcome.acted) {
-      return;
-    }
-    if (outcome.branchGone) {
-      console.log(`Deleted local branch issue-${issueNumber}`);
-    }
-    if (outcome.sessionGone) {
-      console.log(`Deleted session directory for issue #${issueNumber}`);
-    }
   }
 }
 

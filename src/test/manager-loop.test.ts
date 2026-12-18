@@ -555,10 +555,10 @@ describe("Manager loop integration", () => {
     }
   });
 
-  it("cleans up the branch and session when the PR is merged", async () => {
-    // Post-merge cleanup is system-owned: a poll that observes a merged PR
-    // deletes the local branch and session directory, never on manager
-    // initiative.
+  it("detects a merged PR as a cleanup target and runs a manager cycle without deleting anything itself", async () => {
+    // Post-merge cleanup is manager-owned: the poll detects the merged PR,
+    // hands it to the manager as a cleanup target in the snapshot, and
+    // TypeScript deletes no branch and no session directory.
     const harness = new TestHarness();
     await harness.start();
     try {
@@ -581,7 +581,7 @@ describe("Manager loop integration", () => {
       );
       harness.managerTurns = [
         {
-          text: "Issue 42: PR merged; cleanup is handled by the system. No action.",
+          text: "Issue 42: PR merged; running the cleanup playbook for the branch and session.",
         },
       ];
       await harness.applyState();
@@ -589,21 +589,94 @@ describe("Manager loop integration", () => {
       const agent = new Agent(harness.agentConfig());
       await agent.testPollOnce();
 
-      const branchGone = (() => {
+      const managerRequests = await harness.managerRequests();
+      assert.ok(
+        managerRequests.length >= 1,
+        "a manager cycle must run for the merged-PR cleanup target"
+      );
+      const systemPrompt = managerRequests[0].systemPrompt;
+      assert.match(systemPrompt, /"cleanupTargets"/);
+      assert.match(systemPrompt, /"issueNumber": 42/);
+      assert.match(systemPrompt, /"reason": "merged"/);
+
+      // TypeScript performed no deletion: the branch and the session survive
+      // for the manager to clean up.
+      const branchStillThere = (() => {
         try {
-          execFileSync("git", ["show-ref", "--verify", "--quiet", "refs/heads/issue-42"], {
-            cwd: harness.repoDir,
-            stdio: "pipe",
-          });
-          return false;
-        } catch {
+          execFileSync(
+            "git",
+            ["show-ref", "--verify", "--quiet", "refs/heads/issue-42"],
+            { cwd: harness.repoDir, stdio: "pipe" }
+          );
           return true;
+        } catch {
+          return false;
         }
       })();
-      assert.ok(branchGone, "the local issue branch must be deleted after merge");
       assert.ok(
-        !existsSync(join(harness.sessionsDir, "42")),
-        "the session directory must be deleted after merge"
+        branchStillThere,
+        "TS must not delete the local branch — the manager owns cleanup"
+      );
+      assert.ok(
+        existsSync(join(harness.sessionsDir, "42")),
+        "TS must not delete the session directory — the manager owns cleanup"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("runs a cleanup manager cycle even when the evidence gate does not fire", async () => {
+    // A merged PR whose cleanup is not yet recorded keeps triggering manager
+    // cycles even when GitHub state is unchanged between polls: the second
+    // poll sees identical evidence (gate quiet) but still carries the cleanup
+    // target.
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [];
+      harness.github.pullRequests = [
+        draftPRFixture({
+          state: "MERGED",
+          merged: true,
+          isDraft: false,
+          reviewDecision: "APPROVED",
+        }),
+      ];
+      harness.createIssueBranch(42);
+      harness.managerTurns = [
+        { text: "Issue 42: PR merged; cleanup target recorded." },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+      // Second poll: identical evidence, so the gate stays quiet — only the
+      // outstanding cleanup target can justify another manager cycle.
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.ok(
+        managerRequests.length >= 2,
+        "the gate-quiet poll must still run a manager cycle for the cleanup target"
+      );
+
+      const branchStillThere = (() => {
+        try {
+          execFileSync(
+            "git",
+            ["show-ref", "--verify", "--quiet", "refs/heads/issue-42"],
+            { cwd: harness.repoDir, stdio: "pipe" }
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      assert.ok(
+        branchStillThere,
+        "TS must not delete the local branch — the manager owns cleanup"
       );
     } finally {
       await harness.close();

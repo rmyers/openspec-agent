@@ -773,6 +773,7 @@ describe("buildManagerSystemPrompt", () => {
       agentLogin: "bot",
       issues: [],
       memory: "# Agent Memory",
+      cleanupTargets: [],
     },
     githubOwner: "test",
     githubRepo: "test-repo",
