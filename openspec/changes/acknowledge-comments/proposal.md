@@ -40,3 +40,9 @@ Issue: #11. Branch: `issue-11`.
 - Tests: prompt unit tests for the acknowledgement, voice, and refusal rules; memory template tests.
 - Docs: `docs/architecture.md` gains an "Acknowledgement and voice" section; `CHANGELOG.md` updated.
 - Runtime: a couple of extra `gh api` POSTs per processed comment; no new credentials.
+
+## Approval
+
+- status: accepted
+- accepted-by: rmyers
+- date: 2026-12-18
