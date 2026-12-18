@@ -18,6 +18,11 @@
 
 - [x] 4.1 Run `npm run lint && npm run typecheck && npm test` and `openspec validate clean-up-issue-branches --strict`; verify all pass
 
+## 5. Review revision — evidence-only agent (PR #14 maintainer review)
+
+- [ ] 5.1 Strip the remaining detection logic from `src/agent.ts` per the maintainer's inline review: remove `detectCleanupTargets` and the cleanup-target plumbing so agent.ts only gathers deterministic evidence; carry `lastEvidence` and `currentEvidence` in the manager snapshot and let the manager prompt compare them and decide every action, including cleanup targets; remove the now-unused `cleanupRecordedComplete` TS helper; update the agent, manager, memory, and manager-loop unit tests
+- [ ] 5.2 Keep the artifacts consistent with the revision: update the delta specs, `docs/architecture.md`, and `CHANGELOG.md`; run `npm run lint && npm run typecheck && npm test` and `openspec validate --all --strict` and verify all pass
+
 ## Workflow follow-up
 
 - Archive the change after the project's review requirements are satisfied.

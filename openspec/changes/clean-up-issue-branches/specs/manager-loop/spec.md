@@ -2,12 +2,19 @@
 
 ## ADDED Requirements
 
+### Requirement: Evidence-only collection
+The system SHALL gather deterministic evidence each poll and nothing more: `src/agent.ts` SHALL NOT check, detect transitions, decide cleanup targets, or delete branches or sessions. Each manager cycle's snapshot SHALL carry the previous poll's evidence report (`lastEvidence`) and the current poll's report (`currentEvidence`), uninterpreted.
+
+#### Scenario: TypeScript performs no detection
+- **WHEN** a poll collects evidence showing a merged PR
+- **THEN** the evidence reports are passed to the manager uninterpreted — TypeScript detects no cleanup target and deletes nothing
+
 ### Requirement: Post-merge cleanup executed by the manager
-When a poll detects that an issue's PR was merged or closed without merging, the system SHALL invoke a manager cycle carrying that issue as a cleanup target, and the manager SHALL perform the cleanup itself: check out `main`, delete the local branch `issue-<n>`, and delete the session directory. The TypeScript side SHALL NOT delete branches or sessions directly; it SHALL only detect cleanup targets and call the manager. Cleanup SHALL be idempotent.
+The manager SHALL compare `lastEvidence` against `currentEvidence` to decide every action, including which issues' workflows have ended (PR merged or closed without merging) and therefore need post-merge cleanup. For each such issue the manager SHALL perform the cleanup itself: check out `main`, delete the local branch `issue-<n>`, and delete the session directory. The TypeScript side SHALL NOT delete branches or sessions directly. Cleanup SHALL be idempotent.
 
 #### Scenario: Merged PR triggers manager cleanup
-- **WHEN** a poll observes the PR for issue #42 is merged
-- **THEN** a manager cycle runs with issue #42 as a cleanup target and the manager checks out `main`, deletes local branch `issue-42`, and deletes `.pi/sessions/42/`
+- **WHEN** the evidence comparison shows the PR for issue #42 was merged — the issue may have dropped out of the open-issue scope, which the `mergedBranches` records cover
+- **THEN** the manager decides issue #42 needs cleanup, checks out `main`, deletes local branch `issue-42`, and deletes `.pi/sessions/42/`
 
 #### Scenario: Branch checked out by the worktree is not deleted directly
 - **GIVEN** the repository clone has branch `issue-42` checked out
@@ -21,7 +28,7 @@ When a poll detects that an issue's PR was merged or closed without merging, the
 
 #### Scenario: Cleanup failure is retried
 - **WHEN** a cleanup step fails (e.g. the worktree cannot check out `main`)
-- **THEN** the manager records the incomplete state and retries the cleanup on a later cycle
+- **THEN** the manager records the incomplete state in memory, writes a wake-up signal for the issue, and completes the cleanup on a later cycle
 
 ## MODIFIED Requirements
 

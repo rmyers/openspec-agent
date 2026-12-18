@@ -15,9 +15,9 @@ The failure is swallowed into a misleading "Branch issue-6 may not exist locally
 ## What Changes
 
 - **Fix the branch-cleanup flow**: before deleting an issue branch, the worktree SHALL check out `main` (git refuses to delete a branch checked out by a worktree). A branch that does not exist locally is treated as already-clean — success, not an error. Cleanup is idempotent and silent when nothing remains.
-- **Move cleanup to the manager LLM**: `src/agent.ts` keeps only detection (merged/closed PR evidence) and invokes the manager cycle with the cleanup targets in its snapshot; the raw `git branch -D` / `rm -rf` actions are removed from TS. The manager performs the cleanup (check out `main`, delete the local branch, delete the session directory), assesses failures, and retries in later cycles.
+- **Move cleanup to the manager LLM**: `src/agent.ts` gathers deterministic evidence only — no checks, detection, or transition logic — and the raw `git branch -D` / `rm -rf` actions are removed from TS. The manager snapshot carries `lastEvidence` (the previous poll's report) and `currentEvidence` (this poll's report); the manager compares them to decide every action, including which issues' workflows have ended (PR merged or closed without merging) and therefore need post-merge cleanup. The manager performs the cleanup (check out `main`, delete the local branch, delete the session directory), assesses failures, and retries in later cycles.
 - **Manager prompt update**: the "never delete branches or sessions" rule is narrowed — the manager MAY delete the local issue branch and session directory of a merged or closed issue as post-merge cleanup, with the check out `main` first step; all other destructive actions remain forbidden.
-- **Snapshot plumbing**: `ManagerSnapshot` carries merged/closed issue cleanup targets so a cleanup cycle runs even when the evidence gate would not otherwise fire.
+- **Snapshot plumbing**: `ManagerSnapshot` carries `lastEvidence` and `currentEvidence` so the manager compares the two reports itself. Incomplete cleanups resume via the manager's wake-up signals (the gate fires on signals), so no cleanup target is ever computed or tracked in TypeScript.
 
 ## Out of scope
 
@@ -34,8 +34,8 @@ The failure is swallowed into a misleading "Branch issue-6 may not exist locally
 
 ## Impact
 
-- Code: `src/agent.ts` (remove raw cleanup, invoke manager with cleanup targets), `src/manager.ts` (prompt + snapshot).
-- Tests: agent unit tests for cleanup-trigger behavior; manager prompt tests for the cleanup playbook.
+- Code: `src/agent.ts` (remove raw cleanup and detection logic, pass the evidence pair to the manager), `src/manager.ts` (prompt + snapshot), `src/memory.ts` (remove the TS-side cleanup-state helper).
+- Tests: agent unit tests for the evidence-only boundary; manager prompt tests for the evidence comparison and cleanup playbook.
 - Docs: `docs/architecture.md` post-merge cleanup section; `CHANGELOG.md` updated.
 
 ## Approval
@@ -43,3 +43,13 @@ The failure is swallowed into a misleading "Branch issue-6 may not exist locally
 - status: accepted
 - accepted-by: rmyers
 - date: 2026-12-18
+
+## Review revision (PR #14)
+
+Maintainer review (rmyers, inline comment on `src/agent.ts`): agent.ts should
+only gather deterministic evidence — no checks, detection, or transition logic
+— and the manager LLM should compare `last_evidence` against
+`current_evidence` and decide all actions, including cleanup targets. This
+revision removes `detectCleanupTargets` and the cleanup-target plumbing, passes
+the evidence pair in the manager snapshot, and moves cleanup-target
+determination into the manager prompt. Tracked as tasks 5.1–5.2.
