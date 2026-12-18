@@ -12,7 +12,7 @@
 
 ## 3. Documentation
 
-- [ ] 3.1 Update `docs/architecture.md` to describe manager-owned post-merge cleanup (worktree-safe deletion, retry semantics) and update `CHANGELOG.md`
+- [x] 3.1 Update `docs/architecture.md` to describe manager-owned post-merge cleanup (worktree-safe deletion, retry semantics) and update `CHANGELOG.md`
 
 ## 4. Verification
 

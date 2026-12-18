@@ -10,6 +10,10 @@ This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The 
 
 - **Comment acknowledgement and voice** — the agent reacts `:eyes:` to an issue or triggering comment the moment it picks up work (first proposal, revision feedback, apply intent, PR change request), acknowledges maintainer PR conversation comments, inline review comments, and change-requesting reviews individually, and records reacted identifiers in memory (`last-reacted-*` fields) so reactions are idempotent across cycles and restarts; failed reactions are logged and never block or repeat work; responses to feedback answer point by point in a friendly, lightly playful voice, and every decline states what is wrong, which constraint applies, and what was done instead — [change](openspec/changes/archive/2026-12-18-acknowledge-comments/)
 
+### Changed
+
+- **Manager-owned post-merge cleanup** — post-merge cleanup moves from a raw TypeScript action to the manager LLM: `agent.ts` only detects merged and closed-without-merge PRs as cleanup targets (and runs a manager cycle for them even when the evidence gate is quiet), while the manager executes a worktree-safe playbook — check out `main`, delete the local `issue-<n>` branch (a missing local branch is success), delete the session directory, and record `cleanup: complete` in memory — fixing the "cannot delete branch ... used by worktree" failure; cleanup is idempotent and resume-safe (completed cleanups never re-run, partial ones finish on the next cycle), and the manager's destructive-action prohibition is narrowed so post-merge cleanup of listed targets is the single permitted exception — [change](openspec/changes/clean-up-issue-branches/)
+
 ## [2026.12.17]
 
 ### Added

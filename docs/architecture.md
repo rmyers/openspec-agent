@@ -56,6 +56,7 @@ flowchart TB
     READY(["Ready for review — CI runs"])
     ARCHIVE(["Sync + archive commits on the branch"])
     MERGED(["Human re-approves and merges"])
+    CLEANUP(["Post-merge cleanup — manager deletes branch + session, records memory"])
 
     CREATE --> GATE
     GATE -->|"fires on new input"| MANAGER
@@ -67,6 +68,7 @@ flowchart TB
     READY -->|"approval"| MANAGER
     MANAGER -->|"sync & archive"| ARCHIVE
     ARCHIVE --> MERGED
+    MERGED --> CLEANUP
 ```
 
 The `agent` label is the only opt-in; legacy `agent:*` labels stay in scope
@@ -113,8 +115,24 @@ is a self-contained decision procedure that *replaces* the session prompt,
 while the worker rules are *appended* so the worker keeps the default guidance
 it needs to run git, gh, and file tools.
 
+### Post-merge cleanup
+
+Post-merge cleanup is manager-owned. When the evidence shows a PR merged or
+closed without merging, the poll records a cleanup target for that issue —
+TypeScript detects targets and invokes the manager, it never deletes anything
+itself — and the manager runs the cleanup playbook itself: check out `main`
+first (git refuses to delete a branch a worktree has checked out, so the
+checkout always comes first), delete the local `issue-<n>` branch (a missing
+local branch is success, not an error), delete the issue's session directory,
+and record `cleanup: complete` in memory. Cleanup is idempotent and
+resume-safe: completed cleanups are filtered out of later polls, and a
+partially completed cleanup (branch deleted, session not — or vice versa)
+keeps its target and finishes on the next cycle. The manager's
+destructive-action prohibition has exactly one exception: this cleanup of the
+issues listed as cleanup targets in the snapshot.
+
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.15](../CHANGELOG.md#20261215), [2026.12.17](../CHANGELOG.md#20261217)
+> revised: [2026.12.15](../CHANGELOG.md#20261215), [2026.12.17](../CHANGELOG.md#20261217), [2026.12.18](../CHANGELOG.md#20261218)
 
 ## Polling and the Evidence Gate
 
@@ -251,11 +269,11 @@ The agent is designed to be resume-safe at every step:
 2. **On restart**, the manager reads `memory.md` plus the snapshot (PR state: draft/ready, review decision, CI status) to determine what work remains
 3. **If memory.md is lost**, the manager reconstructs issue entries from PR state, `tasks.md` checkboxes on the branch, and comment history before deciding
 4. **If local files are lost**, the agent can re-clone and read state from remote
-5. **A merged PR** ends the workflow: the poll that observes the merge deletes the local branch and session directory (system-owned cleanup, never on manager initiative)
-6. **A PR closed without merge** ends it too: the manager records the issue as waiting and never reopens or re-delegates
+5. **A merged PR** ends the workflow: the poll that observes the merge records a cleanup target, and the manager performs post-merge cleanup itself — checking out `main`, deleting the local branch (worktree-safe; a missing branch is success), and deleting the session directory — then records `cleanup: complete` in memory, so repeated polls neither re-run nor error and a partial cleanup finishes on the next cycle (see [Post-merge cleanup](#post-merge-cleanup))
+6. **A PR closed without merge** ends it too: the manager records the issue as waiting and never reopens or re-delegates; if the PR is listed as a cleanup target, the same cleanup playbook runs
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.17](../CHANGELOG.md#20261217)
+> revised: [2026.12.17](../CHANGELOG.md#20261217), [2026.12.18](../CHANGELOG.md#20261218)
 
 ## CI Integration
 
@@ -324,7 +342,7 @@ This enables observability into which issues/branches are making requests and he
 Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 - Sessions are isolated per issue
 - Session state persists across agent restarts
-- Sessions are deleted when a poll observes the issue's PR merged (system-owned cleanup)
+- Sessions are deleted by the manager as part of post-merge cleanup, once a poll observes the issue's PR merged or closed without merge (manager-owned cleanup — see [Post-merge cleanup](#post-merge-cleanup))
 - The `.pi/sessions/` directory is in `.gitignore`
 
 ### Stage-Boundary Compaction
@@ -332,12 +350,12 @@ Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 Because a session persists across workflow stages, the agent compacts it when a stage that leaves the session alive for later stages completes:
 - **Propose**: after the proposal prompt completes (and the response is read), the agent calls `session.compact()` with propose-stage instructions before disposing
 - **Apply**: after the apply prompt completes, the agent calls `session.compact()` with apply-stage instructions before disposing
-- **Archive**: no compaction — the session directory is deleted immediately afterward by cleanup
+- **Archive**: no compaction — the session directory is deleted afterward by the manager's post-merge cleanup
 
 The summary replaces the completed stage's transcript, so subsequent stages and review-loop reruns start from a focused context instead of the full history. Compaction failures are logged and never block state commits or branch pushes; Pi's automatic threshold compaction remains the safety net for overflow within a long run. Compaction requests reuse the session's proxy-backed provider and issue attribution, so they appear in proxy logs with the issue number.
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
-> revised: [2026.12.14](../CHANGELOG.md#20261214), [2026.12.17](../CHANGELOG.md#20261217)
+> revised: [2026.12.14](../CHANGELOG.md#20261214), [2026.12.17](../CHANGELOG.md#20261217), [2026.12.18](../CHANGELOG.md#20261218)
 
 ## Agent Memory (`memory.md`)
 
@@ -369,6 +387,9 @@ these fields:
   already acknowledged with a `:eyes:` reaction, or `none`
 - `last-review-decision`: `APPROVED` | `CHANGES_REQUESTED` | `REVIEW_REQUIRED`
   | `none` — the pull request review decision already processed
+- `cleanup`: post-merge cleanup state — `complete` when the local branch and
+  session directory are gone, a description of what remains when cleanup is
+  partially done (the next cycle finishes it), or `none`
 - `pending`: agent-side work awaiting completion (a failed worker task, an
   unfinished retry, an apply intent awaiting a proposal), or `none` —
   maintainer-side steps such as review are never pending and never justify
