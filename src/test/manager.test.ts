@@ -819,6 +819,68 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /Never guess/);
   });
 
+  it("encodes the acknowledgement playbook for picked-up work", () => {
+    assert.match(prompt, /## Acknowledging picked-up work with reactions/);
+    assert.match(prompt, /acknowledge the triggering input with a `:eyes:` reaction/);
+    assert.match(
+      prompt,
+      /in the same cycle in which you delegate — never later than the comment that reports the outcome/
+    );
+    assert.match(prompt, /it never replaces it and never by itself justifies a delegation/);
+    assert.match(prompt, /a first proposal, revision feedback, apply intent, or a PR change request/);
+  });
+
+  it("acknowledges each piece of review feedback individually", () => {
+    assert.match(
+      prompt,
+      /acknowledge each processed maintainer PR conversation comment, inline review comment, and `CHANGES_REQUESTED` review individually/
+    );
+  });
+
+  it("includes the exact reaction endpoints with issue attribution", () => {
+    assert.match(
+      prompt,
+      /gh api -X POST http:\/\/proxy:8080\/repos\/test\/test-repo\/issues\/<n>\/reactions -H "X-Issue-Number: <n>" -f content=eyes/
+    );
+    assert.match(
+      prompt,
+      /gh api -X POST http:\/\/proxy:8080\/repos\/test\/test-repo\/issues\/comments\/<id>\/reactions -H "X-Issue-Number: <n>" -f content=eyes/
+    );
+    assert.match(
+      prompt,
+      /gh api -X POST http:\/\/proxy:8080\/repos\/test\/test-repo\/pulls\/comments\/<id>\/reactions -H "X-Issue-Number: <n>" -f content=eyes/
+    );
+    assert.match(
+      prompt,
+      /gh api -X POST http:\/\/proxy:8080\/repos\/test\/test-repo\/pulls\/reviews\/<id>\/reactions -H "X-Issue-Number: <n>" -f content=eyes/
+    );
+  });
+
+  it("forbids reacting to own or non-maintainer comments and re-reacting to recorded ids", () => {
+    assert.match(
+      prompt,
+      /Never react to your own comments \(role "agent"\) or to comments from non-maintainers \(role "other"\)/
+    );
+    assert.match(
+      prompt,
+      /Never re-react to an identifier already recorded in memory, and record every identifier you react to so a re-poll or restart posts nothing twice/
+    );
+  });
+
+  it("logs failed reactions without blocking or recording them", () => {
+    assert.match(
+      prompt,
+      /A failed reaction is logged and never blocks or repeats the delegated work; a failed reaction is not recorded as reacted or processed/
+    );
+  });
+
+  it("acknowledges the triggering input as part of the decision procedure", () => {
+    assert.match(
+      prompt,
+      /classify the intent, acknowledge the triggering input with a `:eyes:` reaction \(see Acknowledging picked-up work with reactions\), then delegate/
+    );
+  });
+
   it("encodes the PR interaction rules", () => {
     assert.match(prompt, /## PR interaction rules/);
     assert.match(prompt, /CHANGES_REQUESTED/);
