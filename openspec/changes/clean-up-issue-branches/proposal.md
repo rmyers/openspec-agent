@@ -40,4 +40,6 @@ The failure is swallowed into a misleading "Branch issue-6 may not exist locally
 
 ## Approval
 
-- status: pending
+- status: accepted
+- accepted-by: rmyers
+- date: 2026-12-18
