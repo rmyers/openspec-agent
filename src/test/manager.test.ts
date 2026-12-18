@@ -1149,6 +1149,8 @@ describe("buildManagerSystemPrompt", () => {
     // Completion is recorded in memory; failure retries on a later cycle.
     assert.match(prompt, /cleanup: complete/);
     assert.match(prompt, /retry on a later cycle/);
+    // A partially completed cleanup finishes on the next cycle.
+    assert.match(prompt, /complete only the remaining steps/);
     // Cleanup is manager-owned and scoped to the listed targets.
     assert.match(prompt, /never delegate it to a worker/);
     assert.match(prompt, /never clean up any issue not listed in `cleanupTargets`/);

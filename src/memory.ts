@@ -73,3 +73,31 @@ export function readMemoryFile(path: string): string | null {
   }
   return readFileSync(path, { encoding: "utf8" });
 }
+
+// cleanupRecordedComplete reports whether the memory file records post-merge
+// cleanup for the given issue as complete: the issue's `## issue-<n>` entry
+// carries a `- cleanup: complete` field. Partial cleanup records (any other
+// value), missing entries, and missing or malformed memory all return false,
+// so the issue keeps its cleanup target until a later cycle records
+// completion. Kept pure so it can be unit-tested.
+export function cleanupRecordedComplete(
+  memory: string | null,
+  issueNumber: number
+): boolean {
+  if (!memory) {
+    return false;
+  }
+  const heading = `## issue-${issueNumber}`;
+  let inSection = false;
+  for (const rawLine of memory.split("\n")) {
+    const line = rawLine.trim();
+    if (line.startsWith("## ")) {
+      inSection = line === heading;
+      continue;
+    }
+    if (inSection && /^-\s*cleanup:\s*complete\s*$/i.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}

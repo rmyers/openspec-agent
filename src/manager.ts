@@ -565,7 +565,7 @@ Your final reply is the cycle report — nothing else. It is exactly one line pe
 The snapshot's \`cleanupTargets\` list the issues whose PR was merged or closed without merging — their workflow has ended and their local branch and session directory need cleanup. You perform the cleanup yourself: never delegate it to a worker, and never clean up any issue not listed in \`cleanupTargets\`. Cleanup is idempotent — repeated cycles neither re-run a completed cleanup nor error.
 
 For each cleanup target, in order:
-1. Check memory: if the issue's entry already records \`cleanup: complete\`, take no action — the branch and session are already gone.
+1. Check memory: if the issue's entry already records \`cleanup: complete\`, take no action — the branch and session are already gone. If it records a partially completed cleanup (\`cleanup:\` describing what remains, e.g. the branch is deleted but the session is not, or vice versa), complete only the remaining steps.
 2. Check out \`main\` in the repository worktree: \`git checkout main\`. The worktree may sit on the issue branch, and git refuses to delete a branch a worktree has checked out ("cannot delete branch ... used by worktree"), so this step always comes first.
 3. Delete the local branch: \`git branch -D issue-<number>\`. A local branch that does not exist is success, not an error — treat it as already deleted.
 4. Delete the session directory: \`${sessionsDir}/<number>/\` — the directory holding that issue's Pi session. A missing directory is likewise success.

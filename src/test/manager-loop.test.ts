@@ -682,4 +682,105 @@ describe("Manager loop integration", () => {
       await harness.close();
     }
   });
+
+  it("does not re-run cleanup once memory records it complete", async () => {
+    // Resume safety: once the manager records `cleanup: complete` in memory,
+    // later polls filter the target out — the gate-quiet poll runs no manager
+    // cycle and errors on nothing.
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [];
+      harness.github.pullRequests = [
+        draftPRFixture({
+          state: "MERGED",
+          merged: true,
+          isDraft: false,
+          reviewDecision: "APPROVED",
+        }),
+      ];
+      harness.createIssueBranch(42);
+      harness.managerTurns = [
+        { text: "Issue 42: PR merged; cleanup target recorded." },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      // Poll 1: bootstrap evidence, gate fires — manager cycle #1 runs.
+      await agent.testPollOnce();
+
+      // The manager records the completed cleanup in memory.
+      writeFileSync(
+        join(harness.sessionsDir, "memory.md"),
+        "# Agent Memory\n\n## issue-42\n" +
+          "- phase: waiting\n" +
+          "- cleanup: complete\n" +
+          "- pending: none\n",
+        "utf8"
+      );
+
+      // Poll 2: identical evidence (gate quiet) and the memory record filters
+      // the cleanup target out — no further manager cycle.
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.strictEqual(
+        managerRequests.length,
+        1,
+        "a completed cleanup must not re-run on later polls"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("keeps a partially completed cleanup as a target for the next cycle", async () => {
+    // Resume safety: a partially completed cleanup (branch deleted, session
+    // not — or vice versa) is recorded as such, so the target survives and
+    // the next cycle finishes it.
+    const harness = new TestHarness();
+    await harness.start();
+    try {
+      harness.github.issues = [issueFixture()];
+      harness.github.comments[42] = [];
+      harness.github.pullRequests = [
+        draftPRFixture({
+          state: "MERGED",
+          merged: true,
+          isDraft: false,
+          reviewDecision: "APPROVED",
+        }),
+      ];
+      harness.createIssueBranch(42);
+      harness.managerTurns = [
+        { text: "Issue 42: PR merged; cleanup started." },
+      ];
+      await harness.applyState();
+
+      const agent = new Agent(harness.agentConfig());
+      await agent.testPollOnce();
+
+      // The manager recorded a partial cleanup: the branch is gone, the
+      // session directory is not.
+      writeFileSync(
+        join(harness.sessionsDir, "memory.md"),
+        "# Agent Memory\n\n## issue-42\n" +
+          "- phase: waiting\n" +
+          "- cleanup: branch deleted, session pending\n" +
+          "- pending: none\n",
+        "utf8"
+      );
+
+      await agent.testPollOnce();
+
+      const managerRequests = await harness.managerRequests();
+      assert.ok(
+        managerRequests.length >= 2,
+        "a partially completed cleanup must keep its target for the next cycle"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
 });

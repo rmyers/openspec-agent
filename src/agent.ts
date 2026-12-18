@@ -25,7 +25,7 @@ import {
   type ManagerToolDeps,
   type WorkerSession,
 } from "./manager.js";
-import { memoryFilePath, readMemoryFile, seedMemoryFile } from "./memory.js";
+import { cleanupRecordedComplete, memoryFilePath, readMemoryFile, seedMemoryFile } from "./memory.js";
 import {
   buildEvidenceQuery,
   evaluateGate,
@@ -274,17 +274,26 @@ export class Agent {
     const agentLogin = await this.resolveAgentLogin();
     const { evidence: fresh, branches } = this.collectEvidence();
 
-    // Post-merge cleanup is manager-owned: a merged or closed-without-merge
-    // PR ends the workflow for its issue, and the manager deletes the local
-    // branch and session directory. TypeScript only detects the targets.
-    const cleanupTargets = detectCleanupTargets(fresh);
-
     const evidencePath = evidenceFilePath(this.config.sessionsDir);
     const previous = readEvidenceFile(evidencePath);
     const decision = evaluateGate(previous, fresh, {
       maintainers: this.config.maintainers,
       agentLogin,
     });
+
+    // Post-merge cleanup is manager-owned: a merged or closed-without-merge
+    // PR ends the workflow for its issue, and the manager deletes the local
+    // branch and session directory. TypeScript only detects the targets.
+    // Resume-safe: the memory file records which issues are fully cleaned up
+    // (`cleanup: complete`), so repeated polls neither re-run a completed
+    // cleanup nor error. Partially completed cleanups keep their target and
+    // finish on a later cycle.
+    const memoryPath = memoryFilePath(this.config.sessionsDir);
+    seedMemoryFile(memoryPath);
+    const memory = readMemoryFile(memoryPath);
+    const cleanupTargets = detectCleanupTargets(fresh).filter(
+      (target) => !cleanupRecordedComplete(memory, target.issueNumber)
+    );
 
     if (!decision.fire && cleanupTargets.length === 0) {
       console.log(
@@ -303,9 +312,6 @@ export class Agent {
     }
 
     const issues = await this.fetchIssues();
-    const path = memoryFilePath(this.config.sessionsDir);
-    seedMemoryFile(path);
-    const memory = readMemoryFile(path);
     const branchStates: Record<number, BranchState> = {};
     for (const issue of issues) {
       if (isInScopeIssue(issue.labels)) {
