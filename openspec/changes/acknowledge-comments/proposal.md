@@ -2,7 +2,7 @@
 
 ## Why
 
-The agent is silent until it has something to say. When the manager picks up an issue or feedback and spawns a worker, nothing signals that the work was seen — a maintainer cannot tell "ignored" from "queued". Review comments are worse: the only acknowledgement is whatever the eventual implementation comment happens to say, which reads as a non-sequitur and leaves no trace that the comment was processed.
+The agent is silent until it has something to say. When the manager picks up an issue or feedback and spawns a worker, nothing signals that the work was seen — a maintainer cannot tell "ignored" from "queued". Review comments are worse: the only acknowledgement is whatever the eventual implementation comment happens to say, which reads as a non-sequitur and leaves no trace.
 
 The fix is behavioral: acknowledge with a `:eyes:` reaction the moment work is picked up, acknowledge review comments the same way, and reply directly to the feedback rather than around it. Tone matters too — the bot should be friendly and a little playful, and when it disagrees with a review comment or refuses a change it should say exactly why.
 
@@ -12,7 +12,7 @@ Issue: #11. Branch: `issue-11`.
 
 - **Pickup acknowledgement**: when the manager acts on an issue — first proposal, revision feedback, apply intent, PR change request — it reacts `:eyes:` to the issue or triggering comment through the proxy with issue attribution, no later than the comment reporting the outcome.
 - **Review-comment acknowledgement**: maintainer PR conversation comments, inline review comments, and change-requesting reviews are each reacted to individually when picked up.
-- **Idempotent reactions**: memory records reacted comment/review identifiers per issue, so an id already recorded is never re-reacted to and a re-poll with no new input posts nothing. A failed reaction is logged and neither blocks nor repeats the work.
+- **Idempotent reactions**: memory records reacted comment/review identifiers per issue, so an id already recorded is never re-reacted to and a re-poll with no new input posts nothing. A failed reaction is logged and neither blocks nor repeats work.
 - **Direct responses**: comments responding to feedback address it point by point, naming the comment answered, not a generic status update.
 - **Voice and refusals**: agent-authored comments use friendly banter — warm, brief, willing to joke — without losing precision. When a review comment is wrong or a change is refused (out of scope, unsafe, contradicts the spec, or from a non-maintainer), the response states what is wrong, which constraint applies, and what was done instead.
 - **Worker rules**: the worker system prompt gains the same acknowledgement and voice rules.
@@ -20,7 +20,7 @@ Issue: #11. Branch: `issue-11`.
 ## Out of scope
 
 - No reaction types beyond `:eyes:`; none on the agent's own comments or non-maintainer comments.
-- No changes to the evidence gate, polling cadence, phase machine, or delegation guard — a reaction never fires the gate or justifies delegation by itself.
+- No changes to the evidence gate, polling cadence, phase machine, or delegation guard — a reaction never fires the gate or justifies delegation.
 - No changes to label handling, archive/merge behavior, or proxy credential injection (reactions ride the existing `gh api` passthrough).
 - No sentiment analysis or review summaries; tone is prompt-level guidance. No back-dating.
 
