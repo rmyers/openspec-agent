@@ -8,7 +8,7 @@ This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The 
 
 ### Added
 
-- **Comment acknowledgement and voice** — the agent reacts `:eyes:` to an issue or triggering comment the moment it picks up work (first proposal, revision feedback, apply intent, PR change request), acknowledges maintainer PR conversation comments, inline review comments, and change-requesting reviews individually, and records reacted identifiers in memory (`last-reacted-*` fields) so reactions are idempotent across cycles and restarts; failed reactions are logged and never block or repeat work; responses to feedback answer point by point in a friendly, lightly playful voice, and every decline states what is wrong, which constraint applies, and what was done instead — [change](openspec/changes/acknowledge-comments/)
+- **Comment acknowledgement and voice** — the agent reacts `:eyes:` to an issue or triggering comment the moment it picks up work (first proposal, revision feedback, apply intent, PR change request), acknowledges maintainer PR conversation comments, inline review comments, and change-requesting reviews individually, and records reacted identifiers in memory (`last-reacted-*` fields) so reactions are idempotent across cycles and restarts; failed reactions are logged and never block or repeat work; responses to feedback answer point by point in a friendly, lightly playful voice, and every decline states what is wrong, which constraint applies, and what was done instead — [change](openspec/changes/archive/2026-12-18-acknowledge-comments/)
 
 ## [2026.12.17]
 
