@@ -14,9 +14,9 @@ The failure is swallowed into a misleading "Branch issue-6 may not exist locally
 
 ## What Changes
 
-- **Fix the branch-cleanup flow**: before deleting an issue branch, the worktree SHALL check out `main` (git refuses to delete a branch checked out by a worktree). A branch that does not exist locally is treated as already-clean — success, not an error. Cleanup is idempotent and silent when nothing remains.
-- **Move cleanup to the manager LLM**: `src/agent.ts` gathers deterministic evidence only — no checks, detection, or transition logic — and the raw `git branch -D` / `rm -rf` actions are removed from TS. The manager snapshot carries `lastEvidence` (the previous poll's report) and `currentEvidence` (this poll's report); the manager compares them to decide every action, including which issues' workflows have ended (PR merged or closed without merging) and therefore need post-merge cleanup. The manager performs the cleanup (check out `main`, delete the local branch, delete the session directory), assesses failures, and retries in later cycles.
-- **Manager prompt update**: the "never delete branches or sessions" rule is narrowed — the manager MAY delete the local issue branch and session directory of a merged or closed issue as post-merge cleanup, with the check out `main` first step; all other destructive actions remain forbidden.
+- **Fix the branch-cleanup flow**: cleanup becomes a manager decision — after an issue's PR is merged or closed without merging, the manager deletes the issue's leftover local branch and session directory itself, deciding the mechanics on its own, so out-of-date storage does not fill the disk.
+- **Move cleanup to the manager LLM**: `src/agent.ts` gathers deterministic evidence only — no checks, detection, or transition logic — and the raw `git branch -D` / `rm -rf` actions are removed from TS. The manager snapshot carries `lastEvidence` (the previous poll's report) and `currentEvidence` (this poll's report); the manager compares them to decide every action, including which issues' workflows have ended (PR merged or closed without merging) and therefore need post-merge cleanup. The manager performs the cleanup itself — deciding what to clean up and how — and retries in later cycles if a cleanup fails.
+- **Manager prompt update**: the "never delete branches or sessions" rule is narrowed — the manager MAY delete the local issue branch and session directory of a merged or closed issue as post-merge cleanup; all other destructive actions remain forbidden.
 - **Snapshot plumbing**: `ManagerSnapshot` carries `lastEvidence` and `currentEvidence` so the manager compares the two reports itself. Incomplete cleanups resume via the manager's wake-up signals (the gate fires on signals), so no cleanup target is ever computed or tracked in TypeScript.
 
 ## Out of scope
@@ -28,9 +28,9 @@ The failure is swallowed into a misleading "Branch issue-6 may not exist locally
 ## Capabilities
 
 ### Modified
-- `manager-loop`: post-merge cleanup is a manager responsibility with an explicit playbook; the destructive-action prohibition is scoped accordingly.
-- `pi-session-management`: session cleanup after completion is performed by the manager, checks out `main` before deleting the branch, and tolerates a missing local branch.
-- `workflow-archive`: cleanup after PR merge follows the same manager-owned, worktree-safe flow.
+- `manager-loop`: post-merge cleanup is a manager responsibility with brief disk-hygiene guidance — the manager decides what to clean up and how; the destructive-action prohibition is scoped accordingly.
+- `pi-session-management`: session cleanup after completion is performed by the manager, which decides the mechanics itself.
+- `workflow-archive`: cleanup after PR merge follows the same manager-owned flow.
 
 ## Impact
 

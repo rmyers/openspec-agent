@@ -1134,14 +1134,7 @@ describe("buildManagerSystemPrompt", () => {
       prompt,
       /The single exception is post-merge cleanup of issues whose workflow has ended/
     );
-    assert.match(
-      prompt,
-      /for an issue you determine from the evidence comparison needs cleanup/
-    );
-    assert.match(
-      prompt,
-      /checking out `main`, deleting the local branch `issue-<n>`, and deleting its session directory are permitted/
-    );
+    assert.match(prompt, /you decide what to clean up and how/);
   });
 
   it("encodes the evidence comparison the manager performs itself", () => {
@@ -1164,53 +1157,35 @@ describe("buildManagerSystemPrompt", () => {
     );
   });
 
-  it("encodes the post-merge cleanup playbook", () => {
-    assert.match(prompt, /## Post-merge cleanup playbook/);
-    // Worktree-safe order: main is checked out before the branch deletion.
-    assert.match(prompt, /git checkout main/);
-    assert.match(
-      prompt,
-      /git refuses to delete a branch a worktree has checked out/
-    );
-    assert.match(prompt, /git branch -D issue-<number>/);
-    // A missing local branch is success, not an error.
-    assert.match(
-      prompt,
-      /A local branch that does not exist is success, not an error/
-    );
-    // The session directory is deleted after the branch.
-    assert.match(prompt, /Delete the session directory/);
+  it("encodes the brief post-merge cleanup guidance", () => {
+    assert.match(prompt, /## Post-merge cleanup/);
+    // The purpose is disk hygiene on a docker image with a local volume.
+    assert.match(prompt, /disk hygiene/);
+    assert.match(prompt, /docker image with a local volume/);
+    assert.match(prompt, /pulled from origin again/);
+    // The session directory location is context — cleanup targets exist.
     assert.match(prompt, /\/data\/\.pi\/sessions\/<number>\//);
-    // Completion is recorded in memory; failure wakes the next cycle.
+    // The manager figures out the mechanics itself; no step-by-step
+    // deletion instructions are given.
+    assert.match(prompt, /figure out the mechanics yourself/);
+    assert.doesNotMatch(prompt, /git branch -D/);
+    assert.doesNotMatch(prompt, /git checkout main/);
+    // Cleanup is manager-owned and scoped to ended workflows only.
+    assert.match(prompt, /never delegate the cleanup to a worker/);
+    assert.match(
+      prompt,
+      /Never clean up an issue whose workflow has not ended/
+    );
     assert.match(prompt, /cleanup: complete/);
-    assert.match(
-      prompt,
-      /write a wake-up signal for the issue so the next cycle finishes it/
-    );
-    // A partially completed cleanup finishes on the next cycle.
-    assert.match(prompt, /complete only the remaining steps/);
-    // Cleanup is manager-owned, decided from the evidence comparison, and
-    // scoped to ended workflows only.
-    assert.match(prompt, /never delegate it to a worker/);
-    assert.match(
-      prompt,
-      /never clean up an issue whose workflow has not ended/
-    );
-    assert.match(
-      prompt,
-      /Compare `lastEvidence` against `currentEvidence` to spot these transitions/
-    );
-    assert.match(prompt, /`mergedBranches` records/);
   });
 
-  it("keeps the cleanup playbook scoped: no other destructive action is permitted", () => {
+  it("keeps the cleanup scoped: no other destructive action is permitted", () => {
+    // The cleanup exception never generalizes: trust rule 8 still forbids
+    // every other destructive action.
+    assert.match(prompt, /never delete branches, PRs, or sessions/);
     assert.match(
       prompt,
-      /Never delete any other branch, PR, or session/
-    );
-    assert.match(
-      prompt,
-      /never operate on `main` beyond checking it out as the first cleanup step/
+      /Never clean up an issue whose workflow has not ended/
     );
   });
 

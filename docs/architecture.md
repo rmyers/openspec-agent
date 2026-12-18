@@ -120,19 +120,15 @@ it needs to run git, gh, and file tools.
 Post-merge cleanup is manager-owned and TypeScript is evidence-only: the poll
 never detects cleanup targets — it gathers deterministic evidence only — and
 the manager compares `lastEvidence` against `currentEvidence` in its snapshot
-and decides for itself which issues need cleanup. For each issue it determines
-is in scope, the manager runs the cleanup playbook itself: check out `main`
-first (git refuses to delete a branch a worktree has checked out, so the
-checkout always comes first), delete the local `issue-<n>` branch (a missing
-local branch is success, not an error), delete the issue's session directory,
-and record `cleanup: complete` in memory. Cleanup is idempotent and
-resume-safe: a completed cleanup never re-runs (the manager checks its own
-memory record, and a gate-quiet poll runs no manager cycle at all), and a
-partially completed cleanup (branch deleted, session not — or vice versa)
-finishes when the manager writes a wake-up signal, which fires exactly one
-follow-up cycle. The manager's destructive-action prohibition has exactly one
-exception: this cleanup of the issues the manager itself determines from the
-evidence comparison.
+and decides for itself which issues need cleanup. When an issue's workflow has
+ended — its PR merged or closed without merging — the manager deletes the
+issue's leftover local branch and session directory itself, deciding what to
+clean up and how on its own. The purpose is disk hygiene: the process runs on
+a docker image with a local volume, so out-of-date storage would fill up the
+disk, and anything deleted can always be pulled from origin again. The
+manager's destructive-action prohibition has exactly one exception: this
+cleanup of the issues the manager itself determines from the evidence
+comparison.
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
 > revised: [2026.12.15](../CHANGELOG.md#20261215), [2026.12.17](../CHANGELOG.md#20261217), [2026.12.18](../CHANGELOG.md#20261218)
@@ -272,8 +268,8 @@ The agent is designed to be resume-safe at every step:
 2. **On restart**, the manager reads `memory.md` plus the snapshot (PR state: draft/ready, review decision, CI status) to determine what work remains
 3. **If memory.md is lost**, the manager reconstructs issue entries from PR state, `tasks.md` checkboxes on the branch, and comment history before deciding
 4. **If local files are lost**, the agent can re-clone and read state from remote
-5. **A merged PR** ends the workflow: the manager spots the merge by comparing `lastEvidence` against `currentEvidence` and performs post-merge cleanup itself — checking out `main`, deleting the local branch (worktree-safe; a missing branch is success), and deleting the session directory — then records `cleanup: complete` in memory, so repeated polls neither re-run nor error and a partial cleanup finishes when the manager writes a wake-up signal (see [Post-merge cleanup](#post-merge-cleanup))
-6. **A PR closed without merge** ends it too: the manager records the issue as waiting and never reopens or re-delegates; if its evidence comparison shows the issue needs cleanup, the same playbook runs
+5. **A merged PR** ends the workflow: the manager spots the merge by comparing `lastEvidence` against `currentEvidence` and performs post-merge cleanup itself — deleting the issue's leftover local branch and session directory, deciding the mechanics on its own — then records `cleanup: complete` in memory so a completed cleanup never re-runs (see [Post-merge cleanup](#post-merge-cleanup))
+6. **A PR closed without merge** ends it too: the manager records the issue as waiting and never reopens or re-delegates; if its evidence comparison shows the issue needs cleanup, the same cleanup runs
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
 > revised: [2026.12.17](../CHANGELOG.md#20261217), [2026.12.18](../CHANGELOG.md#20261218)
@@ -390,10 +386,8 @@ these fields:
   already acknowledged with a `:eyes:` reaction, or `none`
 - `last-review-decision`: `APPROVED` | `CHANGES_REQUESTED` | `REVIEW_REQUIRED`
   | `none` — the pull request review decision already processed
-- `cleanup`: post-merge cleanup state — `complete` when the local branch and
-  session directory are gone, a description of what remains when cleanup is
-  partially done (the manager writes a wake-up signal so the next cycle
-  finishes it), or `none`
+- `cleanup`: post-merge cleanup state — `complete` once the issue's local
+  branch and session are cleaned up, or `none`
 - `pending`: agent-side work awaiting completion (a failed worker task, an
   unfinished retry, an apply intent awaiting a proposal), or `none` —
   maintainer-side steps such as review are never pending and never justify

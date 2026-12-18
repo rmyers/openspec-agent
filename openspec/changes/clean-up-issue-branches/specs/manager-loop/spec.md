@@ -10,25 +10,11 @@ The system SHALL gather deterministic evidence each poll and nothing more: `src/
 - **THEN** the evidence reports are passed to the manager uninterpreted — TypeScript detects no cleanup target and deletes nothing
 
 ### Requirement: Post-merge cleanup executed by the manager
-The manager SHALL compare `lastEvidence` against `currentEvidence` to decide every action, including which issues' workflows have ended (PR merged or closed without merging) and therefore need post-merge cleanup. For each such issue the manager SHALL perform the cleanup itself: check out `main`, delete the local branch `issue-<n>`, and delete the session directory. The TypeScript side SHALL NOT delete branches or sessions directly. Cleanup SHALL be idempotent.
+The manager SHALL compare `lastEvidence` against `currentEvidence` to decide every action, including which issues' workflows have ended (PR merged or closed without merging) and therefore need post-merge cleanup. For each such issue the manager SHALL clean up the issue's leftover local branch and session directory itself — deciding what to clean up and how on its own — so out-of-date storage does not fill the disk. The TypeScript side SHALL NOT delete branches or sessions directly.
 
 #### Scenario: Merged PR triggers manager cleanup
 - **WHEN** the evidence comparison shows the PR for issue #42 was merged — the issue may have dropped out of the open-issue scope, which the `mergedBranches` records cover
-- **THEN** the manager decides issue #42 needs cleanup, checks out `main`, deletes local branch `issue-42`, and deletes `.pi/sessions/42/`
-
-#### Scenario: Branch checked out by the worktree is not deleted directly
-- **GIVEN** the repository clone has branch `issue-42` checked out
-- **WHEN** the manager cleans up issue #42
-- **THEN** it checks out `main` before deleting `issue-42`, and no "used by worktree" error occurs
-
-#### Scenario: Missing local branch is success
-- **GIVEN** local branch `issue-42` does not exist
-- **WHEN** the manager cleans up issue #42
-- **THEN** it treats the branch as already deleted, deletes the session directory if present, and reports no error
-
-#### Scenario: Cleanup failure is retried
-- **WHEN** a cleanup step fails (e.g. the worktree cannot check out `main`)
-- **THEN** the manager records the incomplete state in memory, writes a wake-up signal for the issue, and completes the cleanup on a later cycle
+- **THEN** the manager decides issue #42 needs cleanup and deletes its local branch and session directory
 
 ## MODIFIED Requirements
 
@@ -47,4 +33,4 @@ The manager SHALL NOT change issue labels, merge pull requests, delete branches,
 #### Scenario: Post-merge cleanup permitted
 - **GIVEN** the PR for issue #42 is merged
 - **WHEN** the manager performs cleanup for issue #42
-- **THEN** checking out `main` and deleting local branch `issue-42` and `.pi/sessions/42/` is permitted, while deleting any other branch or session remains forbidden
+- **THEN** deleting issue #42's local branch and `.pi/sessions/42/` is permitted, while deleting any other branch or session remains forbidden
