@@ -12,7 +12,7 @@
 
 ## 3. Worker acknowledgement and voice rules (src/worker.ts)
 
-- [ ] 3.1 Add the acknowledgement and voice rules to `buildWorkerSystemPrompt`: when a task's input is a maintainer comment or review, acknowledge it with a `:eyes:` reaction through the proxy before or alongside the response, answer that feedback directly rather than posting a generic status, keep a friendly banter tone, and state the exact reason for any declined request or incorrect feedback; verify with unit tests in `src/test/worker.test.ts`
+- [x] 3.1 Add the acknowledgement and voice rules to `buildWorkerSystemPrompt`: when a task's input is a maintainer comment or review, acknowledge it with a `:eyes:` reaction through the proxy before or alongside the response, answer that feedback directly rather than posting a generic status, keep a friendly banter tone, and state the exact reason for any declined request or incorrect feedback; verify with unit tests in `src/test/worker.test.ts`
 
 ## 4. Documentation
 

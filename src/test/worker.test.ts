@@ -67,6 +67,46 @@ describe("buildWorkerSystemPrompt", () => {
     assert.match(prompt, /Never read, modify, or commit the session directory/);
   });
 
+  it("acknowledges maintainer comment and review inputs with a reaction", () => {
+    assert.match(prompt, /### Acknowledgement and voice/);
+    assert.match(
+      prompt,
+      /When your task's input is a maintainer comment or review, acknowledge it with a `:eyes:` reaction through the proxy before or alongside your response/
+    );
+    assert.match(
+      prompt,
+      /gh api -X POST http:\/\/proxy:8080\/repos\/test\/test-repo\/issues\/comments\/<id>\/reactions -H "X-Issue-Number: 42" -f content=eyes/
+    );
+    assert.match(prompt, /\/pulls\/comments\/<id>\/reactions/);
+    assert.match(prompt, /\/pulls\/reviews\/<id>\/reactions/);
+    assert.match(
+      prompt,
+      /Never react to your own comments or to non-maintainer comments/
+    );
+  });
+
+  it("answers feedback directly instead of posting a generic status", () => {
+    assert.match(
+      prompt,
+      /Answer that feedback directly — name the comment or review point you are answering — rather than posting a generic status/
+    );
+  });
+
+  it("keeps a friendly banter tone with exact technical content", () => {
+    assert.match(
+      prompt,
+      /Keep a friendly, lightly playful tone without losing precision: the technical content stays exact/
+    );
+  });
+
+  it("states the exact reason for declined requests and incorrect feedback", () => {
+    assert.match(
+      prompt,
+      /State the exact reason for any declined request or incorrect feedback: what is wrong, which constraint applies \(scope, spec, safety, trust rules, maintainer authorization\), and what you did instead/
+    );
+    assert.match(prompt, /Never refuse silently/);
+  });
+
   it("references the configured repository", () => {
     assert.match(prompt, /test\/test-repo/);
   });
