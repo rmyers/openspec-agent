@@ -1008,6 +1008,23 @@ describe("buildManagerSystemPrompt", () => {
     );
   });
 
+  it("records reacted identifiers alongside processed comment ids", () => {
+    assert.match(prompt, /last-reacted-issue-comment/);
+    assert.match(prompt, /last-reacted-pr-comment/);
+    assert.match(prompt, /last-reacted-pr-review-comment/);
+    assert.match(
+      prompt,
+      /an id recorded here is never re-reacted to, and unknown reaction state is never assumed to mean "already reacted"/
+    );
+  });
+
+  it("does not record failed reactions as processed", () => {
+    assert.match(
+      prompt,
+      /a failed reaction is logged and not recorded as processed or reacted/
+    );
+  });
+
   it("requires a minimal one-line-per-issue cycle report", () => {
     assert.match(prompt, /## Cycle report format/);
     assert.match(prompt, /exactly one line per issue in the snapshot/);
