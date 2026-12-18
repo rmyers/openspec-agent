@@ -16,7 +16,7 @@
 
 ## 4. Documentation
 
-- [ ] 4.1 Add an "Acknowledgement and voice" section to `docs/architecture.md` describing the reaction contract (when the agent reacts, which endpoints, idempotency via memory fields) and the response/refusal rules; update `CHANGELOG.md`
+- [x] 4.1 Add an "Acknowledgement and voice" section to `docs/architecture.md` describing the reaction contract (when the agent reacts, which endpoints, idempotency via memory fields) and the response/refusal rules; update `CHANGELOG.md`
 
 ## 5. Verification
 

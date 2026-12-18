@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The application is built through OpenSpec changes: each change is a proposal, an implementation, and an archived record of how the app was built. Every version below corresponds to one or more OpenSpec changes, linked to their archived artifacts, and documentation sections cite the version in which a feature was introduced so it can be traced back here.
 
+## [2026.12.18]
+
+### Added
+
+- **Comment acknowledgement and voice** — the agent reacts `:eyes:` to an issue or triggering comment the moment it picks up work (first proposal, revision feedback, apply intent, PR change request), acknowledges maintainer PR conversation comments, inline review comments, and change-requesting reviews individually, and records reacted identifiers in memory (`last-reacted-*` fields) so reactions are idempotent across cycles and restarts; failed reactions are logged and never block or repeat work; responses to feedback answer point by point in a friendly, lightly playful voice, and every decline states what is wrong, which constraint applies, and what was done instead — [change](openspec/changes/acknowledge-comments/)
+
 ## [2026.12.17]
 
 ### Added
