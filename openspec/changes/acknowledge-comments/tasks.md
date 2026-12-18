@@ -20,7 +20,7 @@
 
 ## 5. Verification
 
-- [ ] 5.1 Run `npm run lint && npm run typecheck && npm test` and `openspec validate acknowledge-comments --strict`; verify all pass
+- [x] 5.1 Run `npm run lint && npm run typecheck && npm test` and `openspec validate acknowledge-comments --strict`; verify all pass
 
 ## Workflow follow-up
 
