@@ -13,9 +13,7 @@ import {
   buildGhApiArgs,
   createAttributionExtensionFactory,
   readBranchEvidence,
-  detectCleanupTargets,
 } from "../agent.js";
-import type { Evidence, EvidenceIssue, EvidencePR } from "../evidence.js";
 
 // Load .env file for tests
 config({ path: resolve(process.cwd(), ".env") });
@@ -257,117 +255,12 @@ describe("readBranchEvidence", () => {
   });
 });
 
-// Builds a minimal evidence fixture for cleanup-detection tests: one issue
-// entry with the given PR (or none) plus optional mergedBranches records.
-function evidenceFixture(
-  pr: Partial<EvidencePR> | null,
-  mergedBranches?: Record<string, EvidencePR>
-): Evidence {
-  const issue: EvidenceIssue = {
-    labels: ["agent"],
-    comments: [],
-    prComments: [],
-    branch: { localSha: null, remoteSha: null },
-    pr:
-      pr === null
-        ? null
-        : {
-            number: 7,
-            state: "OPEN",
-            merged: false,
-            isDraft: false,
-            reviewDecision: null,
-            checkStatus: null,
-            headRefName: "issue-42",
-            headSha: "abc123",
-            comments: [],
-            ...pr,
-          },
-  };
-  const evidence: Evidence = { version: 3, issues: { "42": issue } };
-  if (mergedBranches) {
-    evidence.mergedBranches = mergedBranches;
-  }
-  return evidence;
-}
-
-describe("detectCleanupTargets", () => {
-  it("targets an issue whose PR was merged", () => {
-    const targets = detectCleanupTargets(
-      evidenceFixture({ state: "MERGED", merged: true })
-    );
-    assert.deepStrictEqual(targets, [
-      { issueNumber: 42, reason: "merged" },
-    ]);
-  });
-
-  it("targets an issue whose PR was closed without merging", () => {
-    const targets = detectCleanupTargets(
-      evidenceFixture({ state: "CLOSED", merged: false })
-    );
-    assert.deepStrictEqual(targets, [
-      { issueNumber: 42, reason: "closed" },
-    ]);
-  });
-
-  it("leaves open-PR and no-PR issues untargeted", () => {
-    assert.deepStrictEqual(
-      detectCleanupTargets(evidenceFixture({ state: "OPEN", merged: false })),
-      []
-    );
-    assert.deepStrictEqual(detectCleanupTargets(evidenceFixture(null)), []);
-  });
-
-  it("includes merged branches whose issues left the open-issue scope", () => {
-    // A merged PR closes its linked issue, so the issue drops out of the
-    // query and only the mergedBranches record remains.
-    const targets = detectCleanupTargets(
-      evidenceFixture(null, {
-        "42": {
-          number: 7,
-          state: "MERGED",
-          merged: true,
-          isDraft: false,
-          reviewDecision: "APPROVED",
-          checkStatus: null,
-          headRefName: "issue-42",
-          headSha: "abc123",
-          comments: [],
-        },
-      })
-    );
-    assert.deepStrictEqual(targets, [
-      { issueNumber: 42, reason: "merged" },
-    ]);
-  });
-
-  it("deduplicates targets per issue", () => {
-    const targets = detectCleanupTargets(
-      evidenceFixture({ state: "MERGED", merged: true }, {
-        "42": {
-          number: 7,
-          state: "MERGED",
-          merged: true,
-          isDraft: false,
-          reviewDecision: "APPROVED",
-          checkStatus: null,
-          headRefName: "issue-42",
-          headSha: "abc123",
-          comments: [],
-        },
-      })
-    );
-    assert.deepStrictEqual(targets, [
-      { issueNumber: 42, reason: "merged" },
-    ]);
-  });
-});
-
 describe("agent.ts destructive-action boundary", () => {
   it("performs no branch or session deletion itself", () => {
-    // Post-merge cleanup is manager-owned: TypeScript only detects cleanup
-    // targets and invokes the manager. The source must carry no raw branch or
-    // session deletion actions.
+    // Post-merge cleanup is manager-owned: TypeScript gathers deterministic
+    // evidence only and the manager decides every action. The source must
+    // carry no raw branch or session deletion actions and no detection or
+    // transition logic.
     const source = readFileSync(
       new URL("../../src/agent.ts", import.meta.url),
       "utf8"
@@ -384,6 +277,14 @@ describe("agent.ts destructive-action boundary", () => {
     assert.ok(
       !source.includes("cleanupAfterMerge"),
       "the TS-side cleanup path is gone: the manager owns post-merge cleanup"
+    );
+    assert.ok(
+      !source.includes("detectCleanupTargets"),
+      "agent.ts gathers evidence only — no cleanup detection logic"
+    );
+    assert.ok(
+      !source.includes("cleanupTargets"),
+      "agent.ts computes no cleanup targets — the manager decides them from the evidence comparison"
     );
   });
 });

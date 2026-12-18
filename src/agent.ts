@@ -20,12 +20,11 @@ import {
   MANAGER_CYCLE_INSTRUCTION,
   resolveManagerModelName,
   type BranchState,
-  type CleanupTarget,
   type ManagerSnapshot,
   type ManagerToolDeps,
   type WorkerSession,
 } from "./manager.js";
-import { cleanupRecordedComplete, memoryFilePath, readMemoryFile, seedMemoryFile } from "./memory.js";
+import { memoryFilePath, readMemoryFile, seedMemoryFile } from "./memory.js";
 import {
   buildEvidenceQuery,
   evaluateGate,
@@ -205,36 +204,6 @@ export function readBranchEvidence(
   };
 }
 
-// detectCleanupTargets lists the issues whose workflow has ended and whose
-// local branch and session directory need post-merge cleanup: an issue whose
-// PR was merged, or closed without merging. A merged PR closes its linked
-// issue, which drops the issue out of the open-issue scope, so the parser's
-// mergedBranches records are included as well. Detection only — the manager
-// performs the cleanup; TypeScript never deletes branches or sessions itself.
-// Kept pure so it can be unit-tested without GitHub or the SDK.
-export function detectCleanupTargets(evidence: Evidence): CleanupTarget[] {
-  const targets = new Map<number, CleanupTarget>();
-  for (const [key, issue] of Object.entries(evidence.issues)) {
-    const pr = issue.pr;
-    if (!pr) {
-      continue;
-    }
-    const issueNumber = Number(key);
-    if (pr.merged) {
-      targets.set(issueNumber, { issueNumber, reason: "merged" });
-    } else if (pr.state === "CLOSED" && !pr.merged) {
-      targets.set(issueNumber, { issueNumber, reason: "closed" });
-    }
-  }
-  for (const key of Object.keys(evidence.mergedBranches ?? {})) {
-    const issueNumber = Number(key);
-    if (!targets.has(issueNumber)) {
-      targets.set(issueNumber, { issueNumber, reason: "merged" });
-    }
-  }
-  return [...targets.values()];
-}
-
 export class Agent {
   private config: AgentConfig;
   private running = false;
@@ -262,12 +231,12 @@ export class Agent {
     this.running = false;
   }
 
-  // pollOnce runs one evidence-gated cycle: collect minimal evidence, detect
-  // post-merge cleanup targets, diff the evidence against the persisted file,
-  // and run the manager LLM cycle when the gate fires or when cleanup targets
-  // remain. Cleanup is detection-only in TypeScript: merged/closed PRs are
-  // passed to the manager as cleanup targets, and a manager cycle runs for
-  // them even when the evidence gate would not otherwise fire. The observed
+  // pollOnce runs one evidence-gated cycle: collect the deterministic
+  // evidence report, diff it against the persisted file via the gate, and run
+  // the manager LLM cycle when the gate fires. TypeScript interprets nothing:
+  // the snapshot carries the previous report (lastEvidence) and the fresh one
+  // (currentEvidence), and the manager compares them to decide every action —
+  // delegations, waits, and post-merge cleanup targets alike. The observed
   // evidence is written before the manager cycle so manager-written wake-up
   // signals persist until the next poll's rewrite.
   private async pollOnce(): Promise<void> {
@@ -281,21 +250,7 @@ export class Agent {
       agentLogin,
     });
 
-    // Post-merge cleanup is manager-owned: a merged or closed-without-merge
-    // PR ends the workflow for its issue, and the manager deletes the local
-    // branch and session directory. TypeScript only detects the targets.
-    // Resume-safe: the memory file records which issues are fully cleaned up
-    // (`cleanup: complete`), so repeated polls neither re-run a completed
-    // cleanup nor error. Partially completed cleanups keep their target and
-    // finish on a later cycle.
-    const memoryPath = memoryFilePath(this.config.sessionsDir);
-    seedMemoryFile(memoryPath);
-    const memory = readMemoryFile(memoryPath);
-    const cleanupTargets = detectCleanupTargets(fresh).filter(
-      (target) => !cleanupRecordedComplete(memory, target.issueNumber)
-    );
-
-    if (!decision.fire && cleanupTargets.length === 0) {
+    if (!decision.fire) {
       console.log(
         `Poll skipped: evidence gate found no new input (${Object.keys(fresh.issues).length} in-scope issue(s))`
       );
@@ -303,13 +258,11 @@ export class Agent {
       return;
     }
 
-    if (decision.fire) {
-      console.log(`Poll fired: ${decision.reasons.join("; ")}`);
-    } else {
-      console.log(
-        `Poll: evidence gate quiet, but ${cleanupTargets.length} cleanup target(s) need a manager cycle`
-      );
-    }
+    console.log(`Poll fired: ${decision.reasons.join("; ")}`);
+
+    const memoryPath = memoryFilePath(this.config.sessionsDir);
+    seedMemoryFile(memoryPath);
+    const memory = readMemoryFile(memoryPath);
 
     const issues = await this.fetchIssues();
     const branchStates: Record<number, BranchState> = {};
@@ -327,7 +280,8 @@ export class Agent {
       branchStates,
       signals: previous?.signals,
       evidence: fresh,
-      cleanupTargets,
+      lastEvidence: previous,
+      currentEvidence: fresh,
     });
     writeEvidenceFile(evidencePath, fresh);
     await this.runManagerCycle(snapshot);

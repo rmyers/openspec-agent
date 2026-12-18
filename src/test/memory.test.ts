@@ -8,7 +8,6 @@ import {
   memoryFilePath,
   readMemoryFile,
   seedMemoryFile,
-  cleanupRecordedComplete,
 } from "../memory.js";
 
 function tempSessionsDir(): string {
@@ -131,65 +130,5 @@ describe("readMemoryFile", () => {
     writeFileSync(path, "content", "utf8");
 
     assert.strictEqual(readMemoryFile(path), "content");
-  });
-});
-
-describe("cleanupRecordedComplete", () => {
-  it("is true when the issue entry records cleanup: complete", () => {
-    const memory =
-      "# Agent Memory\n\n## issue-42\n" +
-      "- phase: waiting\n" +
-      "- cleanup: complete\n" +
-      "- pending: none\n";
-    assert.strictEqual(cleanupRecordedComplete(memory, 42), true);
-  });
-
-  it("is false for a partially completed cleanup record", () => {
-    const memory =
-      "# Agent Memory\n\n## issue-42\n" +
-      "- cleanup: branch deleted, session pending\n";
-    assert.strictEqual(cleanupRecordedComplete(memory, 42), false);
-  });
-
-  it("is false when cleanup is none or absent", () => {
-    assert.strictEqual(
-      cleanupRecordedComplete("# Agent Memory\n\n## issue-42\n- cleanup: none\n", 42),
-      false
-    );
-    assert.strictEqual(
-      cleanupRecordedComplete("# Agent Memory\n\n## issue-42\n- phase: waiting\n", 42),
-      false
-    );
-  });
-
-  it("is false when the issue has no memory entry", () => {
-    const memory = "# Agent Memory\n\n## issue-7\n- cleanup: complete\n";
-    assert.strictEqual(cleanupRecordedComplete(memory, 42), false);
-  });
-
-  it("reads only the matching issue section", () => {
-    const memory =
-      "# Agent Memory\n\n" +
-      "## issue-7\n" +
-      "- cleanup: complete\n\n" +
-      "## issue-42\n" +
-      "- cleanup: session deleted, branch pending\n";
-    assert.strictEqual(cleanupRecordedComplete(memory, 7), true);
-    assert.strictEqual(cleanupRecordedComplete(memory, 42), false);
-  });
-
-  it("does not confuse issue numbers by prefix", () => {
-    const memory = "# Agent Memory\n\n## issue-420\n- cleanup: complete\n";
-    assert.strictEqual(cleanupRecordedComplete(memory, 42), false);
-    assert.strictEqual(cleanupRecordedComplete(memory, 420), true);
-  });
-
-  it("is false for missing or malformed memory", () => {
-    assert.strictEqual(cleanupRecordedComplete(null, 42), false);
-    assert.strictEqual(cleanupRecordedComplete("", 42), false);
-    assert.strictEqual(
-      cleanupRecordedComplete("no sections here, cleanup: complete", 42),
-      false
-    );
   });
 });

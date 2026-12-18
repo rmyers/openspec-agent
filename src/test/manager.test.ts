@@ -16,6 +16,7 @@ import {
   type WorkerSession,
 } from "../manager.js";
 import { buildProviderModelIds, type Issue } from "../agent.js";
+import type { Evidence } from "../evidence.js";
 
 interface StubSession extends WorkerSession {
   calls: string[];
@@ -376,31 +377,41 @@ describe("buildSnapshot", () => {
     assert.strictEqual(snapshot.issues[0].number, 42);
   });
 
-  it("carries cleanup targets into the snapshot", () => {
+  it("carries the evidence pair into the snapshot", () => {
+    const lastEvidence: Evidence = {
+      version: 3,
+      issues: {
+        "42": {
+          labels: ["agent"],
+          comments: [],
+          prComments: [],
+          branch: { localSha: null, remoteSha: null },
+          pr: null,
+        },
+      },
+    };
+    const currentEvidence: Evidence = { version: 3, issues: {} };
     const snapshot = buildSnapshot({
       issues: [makeIssue({ number: 42, labels: ["agent"] })],
       maintainers: ["alice"],
       agentLogin: "bot",
       memory: "# Agent Memory",
-      cleanupTargets: [
-        { issueNumber: 42, reason: "merged" },
-        { issueNumber: 7, reason: "closed" },
-      ],
+      lastEvidence,
+      currentEvidence,
     });
-    assert.deepStrictEqual(snapshot.cleanupTargets, [
-      { issueNumber: 42, reason: "merged" },
-      { issueNumber: 7, reason: "closed" },
-    ]);
+    assert.strictEqual(snapshot.lastEvidence, lastEvidence);
+    assert.strictEqual(snapshot.currentEvidence, currentEvidence);
   });
 
-  it("defaults cleanup targets to an empty list", () => {
+  it("defaults the evidence pair to null", () => {
     const snapshot = buildSnapshot({
       issues: [],
       maintainers: ["alice"],
       agentLogin: "bot",
       memory: "# Agent Memory",
     });
-    assert.deepStrictEqual(snapshot.cleanupTargets, []);
+    assert.strictEqual(snapshot.lastEvidence, null);
+    assert.strictEqual(snapshot.currentEvidence, null);
   });
 
   it("carries PR fields from the fresh evidence", () => {
@@ -800,7 +811,8 @@ describe("buildManagerSystemPrompt", () => {
       agentLogin: "bot",
       issues: [],
       memory: "# Agent Memory",
-      cleanupTargets: [],
+      lastEvidence: null,
+      currentEvidence: null,
     },
     githubOwner: "test",
     githubRepo: "test-repo",
@@ -1117,15 +1129,38 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /Never force-push or modify `main`/);
   });
 
-  it("narrows the destructive-action rule to post-merge cleanup of listed targets", () => {
+  it("narrows the destructive-action rule to manager-decided post-merge cleanup", () => {
     assert.match(
       prompt,
-      /The single exception is post-merge cleanup of merged or closed issues/
+      /The single exception is post-merge cleanup of issues whose workflow has ended/
     );
-    assert.match(prompt, /cleanupTargets/);
+    assert.match(
+      prompt,
+      /for an issue you determine from the evidence comparison needs cleanup/
+    );
     assert.match(
       prompt,
       /checking out `main`, deleting the local branch `issue-<n>`, and deleting its session directory are permitted/
+    );
+  });
+
+  it("encodes the evidence comparison the manager performs itself", () => {
+    assert.match(
+      prompt,
+      /## Evidence comparison \(lastEvidence vs currentEvidence\)/
+    );
+    assert.match(
+      prompt,
+      /`lastEvidence` — the previous poll's persisted report/
+    );
+    assert.match(
+      prompt,
+      /`currentEvidence` — this poll's fresh report/
+    );
+    assert.match(prompt, /The system does not interpret them for you/);
+    assert.match(
+      prompt,
+      /Start by diffing `lastEvidence` against `currentEvidence`/
     );
   });
 
@@ -1146,14 +1181,26 @@ describe("buildManagerSystemPrompt", () => {
     // The session directory is deleted after the branch.
     assert.match(prompt, /Delete the session directory/);
     assert.match(prompt, /\/data\/\.pi\/sessions\/<number>\//);
-    // Completion is recorded in memory; failure retries on a later cycle.
+    // Completion is recorded in memory; failure wakes the next cycle.
     assert.match(prompt, /cleanup: complete/);
-    assert.match(prompt, /retry on a later cycle/);
+    assert.match(
+      prompt,
+      /write a wake-up signal for the issue so the next cycle finishes it/
+    );
     // A partially completed cleanup finishes on the next cycle.
     assert.match(prompt, /complete only the remaining steps/);
-    // Cleanup is manager-owned and scoped to the listed targets.
+    // Cleanup is manager-owned, decided from the evidence comparison, and
+    // scoped to ended workflows only.
     assert.match(prompt, /never delegate it to a worker/);
-    assert.match(prompt, /never clean up any issue not listed in `cleanupTargets`/);
+    assert.match(
+      prompt,
+      /never clean up an issue whose workflow has not ended/
+    );
+    assert.match(
+      prompt,
+      /Compare `lastEvidence` against `currentEvidence` to spot these transitions/
+    );
+    assert.match(prompt, /`mergedBranches` records/);
   });
 
   it("keeps the cleanup playbook scoped: no other destructive action is permitted", () => {
