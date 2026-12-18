@@ -1,6 +1,7 @@
 FROM node:24-alpine
 
-ARG PACKAGES="git github-cli"
+# openssh-client provides ssh-keygen, git's SSH signing program (gpg.format=ssh).
+ARG PACKAGES="git github-cli openssh-client"
 
 WORKDIR /app
 
@@ -31,7 +32,8 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # Change ownership
 # Create the session directory in the image so a fresh named volume inherits
 # nodejs ownership (Docker creates mount points it doesn't find as root).
-RUN mkdir -p /app/repo /app/.pi/sessions && chown -R nodejs:nodejs /app
+# The agent-socket directory is shared with the proxy container (same uid).
+RUN mkdir -p /app/repo /app/.pi/sessions /run/sign-sock && chown -R nodejs:nodejs /app /run/sign-sock
 USER nodejs
 WORKDIR /app
 ENV HOME=/home/nodejs

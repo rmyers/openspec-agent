@@ -12,7 +12,6 @@ import {
   buildStageCompactionInstructions,
   buildGhApiArgs,
   createAttributionExtensionFactory,
-  parseAgentStatusTag,
   readBranchEvidence,
 } from "../agent.js";
 
@@ -70,34 +69,6 @@ describe("Agent", () => {
     it("should detect existing branches", () => {
       // TODO: Test branchExists logic
       assert.ok(true);
-    });
-  });
-
-  describe("State Tracking", () => {
-    it("should parse agent-status from commit message", () => {
-      const commitMessage = "agent-status: proposed";
-      const match = commitMessage.match(/agent-status:\s*([a-z-]+?)(?:-(\d+))?$/);
-
-      assert.ok(match);
-      assert.strictEqual(match![1], "proposed");
-    });
-
-    it("should parse task number from commit message", () => {
-      const commitMessage = "agent-status: applied-task-3";
-      const match = commitMessage.match(/agent-status:\s*([a-z-]+?)(?:-(\d+))?$/);
-
-      assert.ok(match);
-      assert.strictEqual(match![1], "applied-task");
-      assert.strictEqual(match![2], "3");
-    });
-
-    it("should handle states without task numbers", () => {
-      const commitMessage = "agent-status: pr-ready";
-      const match = commitMessage.match(/agent-status:\s*([a-z-]+?)(?:-(\d+))?$/);
-
-      assert.ok(match);
-      assert.strictEqual(match![1], "pr-ready");
-      assert.strictEqual(match![2], undefined);
     });
   });
 
@@ -183,26 +154,6 @@ describe("buildGhApiArgs", () => {
   });
 });
 
-describe("parseAgentStatusTag", () => {
-  it("parses a plain status tag from a commit message", () => {
-    assert.deepStrictEqual(parseAgentStatusTag("agent-status: proposed"), {
-      status: "proposed",
-      taskNumber: undefined,
-    });
-  });
-
-  it("parses a task number from an applied-task tag", () => {
-    assert.deepStrictEqual(
-      parseAgentStatusTag("agent-status: applied-task-3"),
-      { status: "applied-task", taskNumber: 3 }
-    );
-  });
-
-  it("returns null when the message has no tag", () => {
-    assert.strictEqual(parseAgentStatusTag("just a commit message"), null);
-  });
-});
-
 describe("readBranchEvidence", () => {
   function makeTestRepo(): { repoDir: string; cleanup: () => void } {
     const root = mkdtempSync(join(tmpdir(), "openspec-agent-branch-"));
@@ -220,7 +171,7 @@ describe("readBranchEvidence", () => {
     return { repoDir, cleanup: () => rmSync(root, { recursive: true, force: true }) };
   }
 
-  it("captures local and remote shas plus the latest agent-status tag", () => {
+  it("captures local and remote shas", () => {
     const { repoDir, cleanup } = makeTestRepo();
     try {
       const current = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
@@ -231,7 +182,7 @@ describe("readBranchEvidence", () => {
       execFileSync("git", ["checkout", "-b", "issue-42"], { cwd: repoDir, stdio: "pipe" });
       writeFileSync(join(repoDir, "notes.md"), "issue 42\n", "utf8");
       execFileSync("git", ["add", "-A"], { cwd: repoDir, stdio: "pipe" });
-      execFileSync("git", ["commit", "-m", "agent-status: proposed"], {
+      execFileSync("git", ["commit", "-m", "add proposal artifacts"], {
         cwd: repoDir,
         stdio: "pipe",
       });
@@ -248,30 +199,11 @@ describe("readBranchEvidence", () => {
       ).trim();
 
       const evidence = readBranchEvidence(repoDir, 42);
-      assert.strictEqual(evidence.exists, true);
-      assert.strictEqual(evidence.localSha, expectedSha);
-      assert.strictEqual(evidence.remoteSha, expectedSha);
-      assert.strictEqual(evidence.lastStatus, "proposed");
-      assert.strictEqual(evidence.taskNumber, undefined);
-    } finally {
-      cleanup();
-    }
-  });
-
-  it("captures the task number from an applied-task tag", () => {
-    const { repoDir, cleanup } = makeTestRepo();
-    try {
-      execFileSync("git", ["checkout", "-b", "issue-7"], { cwd: repoDir, stdio: "pipe" });
-      writeFileSync(join(repoDir, "notes.md"), "issue 7\n", "utf8");
-      execFileSync("git", ["add", "-A"], { cwd: repoDir, stdio: "pipe" });
-      execFileSync("git", ["commit", "-m", "agent-status: applied-task-3"], {
-        cwd: repoDir,
-        stdio: "pipe",
+      assert.deepStrictEqual(evidence, {
+        exists: true,
+        localSha: expectedSha,
+        remoteSha: expectedSha,
       });
-
-      const evidence = readBranchEvidence(repoDir, 7);
-      assert.strictEqual(evidence.lastStatus, "applied-task");
-      assert.strictEqual(evidence.taskNumber, 3);
     } finally {
       cleanup();
     }
@@ -288,7 +220,7 @@ describe("readBranchEvidence", () => {
       execFileSync("git", ["checkout", "-b", "issue-42"], { cwd: repoDir, stdio: "pipe" });
       writeFileSync(join(repoDir, "notes.md"), "issue 42\n", "utf8");
       execFileSync("git", ["add", "-A"], { cwd: repoDir, stdio: "pipe" });
-      execFileSync("git", ["commit", "-m", "agent-status: pr-ready"], {
+      execFileSync("git", ["commit", "-m", "implementation work"], {
         cwd: repoDir,
         stdio: "pipe",
       });
@@ -303,7 +235,6 @@ describe("readBranchEvidence", () => {
       assert.strictEqual(evidence.exists, true);
       assert.strictEqual(evidence.localSha, null);
       assert.ok(evidence.remoteSha);
-      assert.strictEqual(evidence.lastStatus, "pr-ready");
     } finally {
       cleanup();
     }
@@ -317,8 +248,6 @@ describe("readBranchEvidence", () => {
         exists: false,
         localSha: null,
         remoteSha: null,
-        lastStatus: null,
-        taskNumber: undefined,
       });
     } finally {
       cleanup();

@@ -130,41 +130,6 @@ describe("delegate_to_worker tool", () => {
     assert.ok(session.calls.includes("dispose"));
   });
 
-  it("triggers archive cleanup after a successful archive delegation", async () => {
-    const session = stubSession({ finalText: "archived" });
-    const archived: number[] = [];
-    const deps: ManagerToolDeps = {
-      ...stubDeps(session),
-      onArchiveComplete: (issueNumber: number) => {
-        archived.push(issueNumber);
-      },
-    };
-
-    const result = await runDelegate(deps, {
-      issue_number: 42,
-      task: "archive it",
-      phase: "archive",
-    });
-
-    assert.strictEqual(result.text, "archived");
-    assert.deepStrictEqual(archived, [42]);
-  });
-
-  it("does not trigger archive cleanup for other phases", async () => {
-    const session = stubSession({ finalText: "done" });
-    const archived: number[] = [];
-    const deps: ManagerToolDeps = {
-      ...stubDeps(session),
-      onArchiveComplete: (issueNumber: number) => {
-        archived.push(issueNumber);
-      },
-    };
-
-    await runDelegate(deps, { issue_number: 42, task: "apply it", phase: "apply" });
-
-    assert.deepStrictEqual(archived, []);
-  });
-
   it("refuses delegation when the guard reports a waiting state", async () => {
     const session = stubSession({ finalText: "should not run" });
     const deps: ManagerToolDeps = {
@@ -362,12 +327,11 @@ describe("buildSnapshot", () => {
       maintainers: ["alice"],
       agentLogin: "bot",
       memory: "# Agent Memory",
-      branchStates: { 42: { exists: true, lastStatus: "proposed" } },
+      branchStates: { 42: { exists: true } },
     });
 
     assert.deepStrictEqual(snapshot.issues[0].branchState, {
       exists: true,
-      lastStatus: "proposed",
     });
   });
 
@@ -381,7 +345,6 @@ describe("buildSnapshot", () => {
 
     assert.deepStrictEqual(snapshot.issues[0].branchState, {
       exists: false,
-      lastStatus: null,
     });
   });
 
@@ -420,7 +383,7 @@ describe("buildSnapshot", () => {
       agentLogin: "bot",
       memory: "# Agent Memory",
       evidence: {
-        version: 2,
+        version: 3,
         issues: {
           "42": {
             labels: ["agent:propose"],
@@ -431,12 +394,14 @@ describe("buildSnapshot", () => {
             prReviewComments: [
               { id: 3001, author: "alice", createdAt: "2026-12-03T09:00:00Z" },
             ],
-            branch: { localSha: null, remoteSha: null, lastStatus: null },
+            branch: { localSha: null, remoteSha: null },
             pr: {
               number: 7,
               state: "OPEN",
               merged: false,
+              isDraft: true,
               reviewDecision: "APPROVED",
+              checkStatus: "SUCCESS",
               headRefName: "issue-42",
               headSha: "abc123",
               comments: [],
@@ -450,7 +415,9 @@ describe("buildSnapshot", () => {
       number: 7,
       state: "OPEN",
       merged: false,
+      isDraft: true,
       reviewDecision: "APPROVED",
+      checkStatus: "SUCCESS",
     });
     assert.deepStrictEqual(snapshot.issues[0].prComments, [
       {
@@ -528,7 +495,7 @@ function makeSnapshotIssue(
     labels: ["agent:propose"],
     comments: [],
     commentCount: 0,
-    branchState: { exists: false, lastStatus: null },
+    branchState: { exists: false },
     pr: null,
     prComments: [],
     prReviewComments: [],
@@ -544,36 +511,53 @@ function snapshotComment(
   return { id, author: role, role, createdAt, body: `${role} comment` };
 }
 
+function snapshotPR(overrides: Partial<SnapshotIssue["pr"]> = {}): NonNullable<SnapshotIssue["pr"]> {
+  return {
+    number: 7,
+    state: "OPEN",
+    merged: false,
+    isDraft: true,
+    reviewDecision: null,
+    checkStatus: null,
+    ...overrides,
+  };
+}
+
 describe("delegationGuardReason", () => {
-  it("refuses when the proposal checkpoint exists and there are no maintainer comments", () => {
+  it("refuses for a draft PR with no unprocessed maintainer input", () => {
     const reason = delegationGuardReason(
       makeSnapshotIssue({
         comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
         commentCount: 1,
-        branchState: { exists: true, lastStatus: "proposed" },
+        branchState: { exists: true },
+        pr: snapshotPR(),
       })
     );
 
     assert.ok(reason, "guard should refuse the delegation");
     assert.match(reason!, /Delegation refused for issue #42/);
+    assert.match(reason!, /draft PR #7 carries the proposal/);
     assert.match(reason!, /no work to delegate/);
-    assert.match(reason!, /agent-status: proposed/);
     assert.match(reason!, /phase: waiting/);
   });
 
-  it("refuses when an agent comment evidences the proposal even without a checkpoint", () => {
+  it("refuses for a ready PR with green CI and no PR interaction", () => {
     const reason = delegationGuardReason(
       makeSnapshotIssue({
-        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
-        commentCount: 1,
+        labels: ["agent"],
+        branchState: { exists: true },
+        pr: snapshotPR({ isDraft: false, checkStatus: "SUCCESS" }),
       })
     );
 
     assert.ok(reason, "guard should refuse the delegation");
-    assert.match(reason!, /agent comment from 2026-12-01T10:00:00Z/);
+    assert.match(reason!, /Delegation refused for issue #42/);
+    assert.match(reason!, /ready for review/);
+    assert.match(reason!, /waits for maintainer review/);
+    assert.match(reason!, /phase: waiting/);
   });
 
-  it("allows delegation when no proposal evidence exists yet", () => {
+  it("allows delegation when no PR is tracked yet", () => {
     assert.strictEqual(
       delegationGuardReason(makeSnapshotIssue()),
       null,
@@ -587,11 +571,11 @@ describe("delegationGuardReason", () => {
         })
       ),
       null,
-      "non-maintainer noise is not proposal evidence"
+      "non-maintainer noise is not PR state"
     );
   });
 
-  it("allows delegation when maintainer comments exist to process", () => {
+  it("allows delegation when the draft PR has maintainer feedback", () => {
     assert.strictEqual(
       delegationGuardReason(
         makeSnapshotIssue({
@@ -600,7 +584,8 @@ describe("delegationGuardReason", () => {
             snapshotComment("maintainer", "2026-12-02T09:00:00Z"),
           ],
           commentCount: 2,
-          branchState: { exists: true, lastStatus: "proposed" },
+          branchState: { exists: true },
+          pr: snapshotPR(),
         })
       ),
       null,
@@ -608,57 +593,44 @@ describe("delegationGuardReason", () => {
     );
   });
 
-  it("refuses at pr-ready with no PR interaction and no review decision", () => {
-    const reason = delegationGuardReason(
-      makeSnapshotIssue({
-        labels: ["agent"],
-        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
-        commentCount: 1,
-        branchState: { exists: true, lastStatus: "pr-ready" },
-        pr: {
-          number: 7,
-          state: "OPEN",
-          merged: false,
-          reviewDecision: null,
-        },
-      })
-    );
-
-    assert.ok(reason, "guard should refuse the delegation");
-    assert.match(reason!, /Delegation refused for issue #42/);
-    assert.match(reason!, /agent-status: pr-ready/);
-    assert.match(reason!, /waits for maintainer review/);
-    assert.match(reason!, /phase: waiting/);
-  });
-
-  it("allows delegation at pr-ready when the review decision exists", () => {
+  it("allows delegation when the draft PR is approved (apply intent)", () => {
     assert.strictEqual(
       delegationGuardReason(
         makeSnapshotIssue({
           labels: ["agent"],
-          branchState: { exists: true, lastStatus: "pr-ready" },
-          pr: {
-            number: 7,
-            state: "OPEN",
-            merged: false,
-            reviewDecision: "APPROVED",
-          },
+          branchState: { exists: true },
+          pr: snapshotPR({ reviewDecision: "APPROVED" }),
         })
       ),
       null,
-      "an approval must remain delegable (archive)"
+      "an approval on a draft must remain delegable (apply)"
     );
+  });
+
+  it("allows delegation when the ready PR is approved", () => {
     assert.strictEqual(
       delegationGuardReason(
         makeSnapshotIssue({
           labels: ["agent"],
-          branchState: { exists: true, lastStatus: "pr-ready" },
-          pr: {
-            number: 7,
-            state: "OPEN",
-            merged: false,
+          branchState: { exists: true },
+          pr: snapshotPR({ isDraft: false, reviewDecision: "APPROVED" }),
+        })
+      ),
+      null,
+      "an approval on a ready PR must remain delegable (sync & archive)"
+    );
+  });
+
+  it("allows delegation when the ready PR has a change request", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true },
+          pr: snapshotPR({
+            isDraft: false,
             reviewDecision: "CHANGES_REQUESTED",
-          },
+          }),
         })
       ),
       null,
@@ -666,18 +638,13 @@ describe("delegationGuardReason", () => {
     );
   });
 
-  it("allows delegation at pr-ready when a maintainer commented on the PR", () => {
+  it("allows delegation when a maintainer commented on the ready PR", () => {
     assert.strictEqual(
       delegationGuardReason(
         makeSnapshotIssue({
           labels: ["agent"],
-          branchState: { exists: true, lastStatus: "pr-ready" },
-          pr: {
-            number: 7,
-            state: "OPEN",
-            merged: false,
-            reviewDecision: null,
-          },
+          branchState: { exists: true },
+          pr: snapshotPR({ isDraft: false }),
           prComments: [
             {
               id: 2001,
@@ -693,18 +660,13 @@ describe("delegationGuardReason", () => {
     );
   });
 
-  it("allows delegation at pr-ready when a maintainer left an inline review comment", () => {
+  it("allows delegation when a maintainer left an inline review comment", () => {
     assert.strictEqual(
       delegationGuardReason(
         makeSnapshotIssue({
           labels: ["agent"],
-          branchState: { exists: true, lastStatus: "pr-ready" },
-          pr: {
-            number: 7,
-            state: "OPEN",
-            merged: false,
-            reviewDecision: null,
-          },
+          branchState: { exists: true },
+          pr: snapshotPR({ isDraft: false }),
           prReviewComments: [
             {
               id: 3001,
@@ -720,46 +682,58 @@ describe("delegationGuardReason", () => {
     );
   });
 
-  it("allows delegation at pr-ready when no PR is tracked", () => {
+  it("allows delegation when CI fails on the ready PR", () => {
     assert.strictEqual(
       delegationGuardReason(
         makeSnapshotIssue({
           labels: ["agent"],
-          branchState: { exists: true, lastStatus: "pr-ready" },
-          pr: null,
+          branchState: { exists: true },
+          pr: snapshotPR({ isDraft: false, checkStatus: "FAILURE" }),
         })
       ),
       null,
-      "an unprovable PR state must not be refused"
+      "failing checks are agent-side work and must remain delegable"
     );
-  });
-
-  it("allows implementation continuation past the propose phase", () => {
     assert.strictEqual(
       delegationGuardReason(
         makeSnapshotIssue({
           labels: ["agent"],
-          comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
-          commentCount: 1,
-          branchState: { exists: true, lastStatus: "pr-created" },
+          branchState: { exists: true },
+          pr: snapshotPR({ checkStatus: "ERROR" }),
         })
       ),
       null,
-      "the proposal-waiting refusal applies only while the issue is in the propose phase"
+      "a CI error is agent-side work and must remain delegable"
     );
   });
 
-  it("refuses for the plain agent label too", () => {
+  it("allows delegation for a merged PR", () => {
+    assert.strictEqual(
+      delegationGuardReason(
+        makeSnapshotIssue({
+          labels: ["agent"],
+          branchState: { exists: true },
+          pr: snapshotPR({ state: "MERGED", merged: true }),
+        })
+      ),
+      null,
+      "a merged PR is finished work, not a waiting state"
+    );
+  });
+
+  it("refuses when the PR was closed without merge", () => {
     const reason = delegationGuardReason(
       makeSnapshotIssue({
         labels: ["agent"],
-        comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
-        commentCount: 1,
-        branchState: { exists: true, lastStatus: "proposed" },
+        branchState: { exists: true },
+        pr: snapshotPR({ state: "CLOSED", isDraft: false }),
       })
     );
+
     assert.ok(reason, "guard should refuse the delegation");
-    assert.match(reason!, /comment with apply intent/);
+    assert.match(reason!, /closed without merge/);
+    assert.match(reason!, /never reopen it and never re-delegate/);
+    assert.match(reason!, /phase: waiting/);
   });
 
   it("allows delegation when the comment history was truncated", () => {
@@ -768,7 +742,8 @@ describe("delegationGuardReason", () => {
         makeSnapshotIssue({
           comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
           commentCount: MAX_SNAPSHOT_COMMENTS + 5,
-          branchState: { exists: true, lastStatus: "proposed" },
+          branchState: { exists: true },
+          pr: snapshotPR(),
         })
       ),
       null,
@@ -783,7 +758,8 @@ describe("delegationGuardReason", () => {
           labels: ["bug"],
           comments: [snapshotComment("agent", "2026-12-01T10:00:00Z")],
           commentCount: 1,
-          branchState: { exists: true, lastStatus: "proposed" },
+          branchState: { exists: true },
+          pr: snapshotPR(),
         })
       ),
       null
@@ -817,12 +793,14 @@ describe("buildManagerSystemPrompt", () => {
     assert.doesNotMatch(prompt, /or memory shows pending work/);
   });
 
-  it("derives the phase from memory and GitHub state, never labels", () => {
+  it("derives the phase from memory and PR state, never labels", () => {
     assert.match(prompt, /## Deriving the workflow phase/);
     assert.match(prompt, /never derived from label values/);
-    assert.match(prompt, /branchState\.lastStatus/);
+    assert.match(prompt, /isDraft/);
+    assert.match(prompt, /checkStatus/);
     assert.match(prompt, /reviewDecision/);
     assert.match(prompt, /Labels never decide the workflow phase/);
+    assert.match(prompt, /the pull request is the state record/);
   });
 
   it("encodes the bounded intent categories with examples", () => {
@@ -884,13 +862,28 @@ describe("buildManagerSystemPrompt", () => {
   });
 
   it("encodes the waiting-state playbook entries", () => {
-    assert.match(prompt, /proposal posted \(branch checkpoint `proposed`/);
-    assert.match(prompt, /waits for the maintainer to review and comment with apply intent/);
-    assert.match(prompt, /Do not delegate, do not comment, do not checkpoint/);
-    assert.match(
-      prompt,
-      /PR ready, no maintainer PR interaction and no review decision: take NO action/
-    );
+    assert.match(prompt, /draft PR open, no unprocessed maintainer input: take NO action/);
+    assert.match(prompt, /waits for the maintainer to review the PR and express apply intent/);
+    assert.match(prompt, /Do not delegate, do not comment\./);
+    assert.match(prompt, /PR ready, failing CI checks: delegate implementation fixes/);
+    assert.match(prompt, /PR closed without merge: record `phase: waiting`/);
+  });
+
+  it("encodes the approval lifecycle", () => {
+    assert.match(prompt, /requires review after changes/);
+    assert.match(prompt, /## Approval/);
+    assert.match(prompt, /accepted-by: <login>/);
+    assert.match(prompt, /date: YYYY-MM-DD/);
+    assert.match(prompt, /record the approval in the change's `proposal\.md`/);
+    assert.match(prompt, /On a ready-for-review PR: delegate sync & archive — NEVER merge/);
+    assert.match(prompt, /the human re-approves and merges whenever they like/);
+    assert.match(prompt, /last-minute changes/);
+  });
+
+  it("encodes the ready-for-review transition", () => {
+    assert.match(prompt, /markPullRequestReadyForReview/);
+    assert.match(prompt, /all `tasks\.md` boxes checked and pushed: mark the PR ready for review/);
+    assert.match(prompt, /this triggers CI/);
   });
 
   it("holds the no-action rule even when memory is missing or stale", () => {
@@ -951,9 +944,11 @@ describe("buildManagerSystemPrompt", () => {
 
   it("instructs gh and git usage for remote state", () => {
     assert.match(prompt, /gh api -X POST http:\/\/proxy:8080\/repos\/test\/test-repo\/issues\/<n>\/comments/);
+    assert.match(prompt, /gh api -X POST http:\/\/proxy:8080\/repos\/test\/test-repo\/pulls -H "X-Issue-Number: <n>" -f title=/);
+    assert.match(prompt, /-f draft=true/);
     assert.match(prompt, /gh api -X PATCH http:\/\/proxy:8080\/repos\/test\/test-repo\/pulls\/<pr-number>/);
-    assert.match(prompt, /git add -A && git commit -m "agent-status:/);
-    assert.match(prompt, /git push -u origin issue-<n>/);
+    assert.match(prompt, /git add -A && git commit -m "record proposal approval" && git push/);
+    assert.match(prompt, /never create `agent-status:` commits/);
   });
 
   it("scopes writable state to the memory file and evidence signals", () => {
@@ -962,14 +957,15 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /The ONLY part you may write is the `signals` key/);
   });
 
-  it("reminds maintainers of apply intent instead of label changes", () => {
-    assert.match(prompt, /comment with apply intent \(for example "apply this change"\) when ready/);
+  it("reminds maintainers that feedback belongs on the PR", () => {
+    assert.match(prompt, /approve the draft PR, or comment "apply this change"/);
     assert.match(prompt, /no label change is required/);
+    assert.match(prompt, /feedback belongs on the PR/);
   });
 
   it("encodes the workflow-scope rules including feature-branch force-push", () => {
     assert.match(prompt, /never change issue labels/);
-    assert.match(prompt, /never merge PRs yourself/);
+    assert.match(prompt, /never merge PRs — merging is the maintainer's step/);
     assert.match(prompt, /never delete branches, PRs, or sessions/);
     assert.match(prompt, /Force-pushing an issue's own feature branch is allowed/);
     assert.match(prompt, /Never force-push or modify `main`/);
@@ -977,8 +973,8 @@ describe("buildManagerSystemPrompt", () => {
 
   it("includes the reconstruct-on-loss instruction", () => {
     assert.match(prompt, /Reconstructing memory after loss/);
-    assert.match(prompt, /agent-status/);
-    assert.match(prompt, /branchState/);
+    assert.match(prompt, /isDraft, reviewDecision, checkStatus/);
+    assert.match(prompt, /tasks\.md` checkboxes on the branch/);
     assert.match(prompt, /not from label values/);
   });
 

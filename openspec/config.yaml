@@ -19,6 +19,7 @@ rules:
     - Keep proposals under 500 words
     - Always state what is out of scope
     - Reference the issue number and branch name
+    - Include an `## Approval` section recording workflow status (`proposed` or `accepted`); when accepted, record the approver's login and the approval date (YYYY-MM-DD)
   tasks:
     - Break tasks into chunks of max 2 hours
     - Each task must be commit-ready and pushable

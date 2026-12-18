@@ -23,6 +23,7 @@ describe("buildEvidenceQuery", () => {
     const query = buildEvidenceQuery();
     assert.match(query, /databaseId/);
     assert.match(query, /reviewDecision/);
+    assert.match(query, /isDraft/);
     assert.match(query, /headRefOid/);
     assert.match(query, /headRefName/);
     assert.match(query, /labels\(first: 20\)/);
@@ -30,7 +31,13 @@ describe("buildEvidenceQuery", () => {
     assert.match(query, /reviewThreads\(last: 50\)/);
     assert.match(query, /comments\(last: 20\)/);
     assert.match(query, /refs\(refPrefix: "refs\/heads\/issue-"/);
-    assert.match(query, /states: \[OPEN, MERGED\]/);
+    assert.match(query, /states: \[OPEN, CLOSED, MERGED\]/);
+  });
+
+  it("selects the CI check status of the PR head commit", () => {
+    const query = buildEvidenceQuery();
+    assert.match(query, /commits\(last: 1\)/);
+    assert.match(query, /statusCheckRollup \{\s*state\s*\}/);
   });
 
   it("never requests comment or issue bodies", () => {
@@ -85,9 +92,15 @@ describe("parseEvidenceResponse", () => {
             number: 7,
             state: "OPEN",
             merged: false,
+            isDraft: true,
             reviewDecision: "APPROVED",
             headRefName: "issue-42",
             headRefOid: "abc123",
+            commits: {
+              nodes: [
+                { commit: { statusCheckRollup: { state: "SUCCESS" } } },
+              ],
+            },
             comments: {
               nodes: [
                 {
@@ -134,13 +147,14 @@ describe("parseEvidenceResponse", () => {
     assert.deepStrictEqual(issue.branch, {
       localSha: null,
       remoteSha: "def456",
-      lastStatus: null,
     });
     assert.deepStrictEqual(issue.pr, {
       number: 7,
       state: "OPEN",
       merged: false,
+      isDraft: true,
       reviewDecision: "APPROVED",
+      checkStatus: "SUCCESS",
       headRefName: "issue-42",
       headSha: "abc123",
       comments: [
@@ -192,6 +206,68 @@ describe("parseEvidenceResponse", () => {
       })
     );
     assert.deepStrictEqual(evidence.issues, {});
+  });
+
+  it("reports merged PR branches whose issues left scope", () => {
+    const evidence = parseEvidenceResponse(
+      evidenceResponse({
+        issues: [],
+        pullRequests: [
+          {
+            number: 7,
+            state: "MERGED",
+            merged: true,
+            reviewDecision: null,
+            headRefName: "issue-42",
+            headRefOid: "abc123",
+            comments: { nodes: [] },
+          },
+          {
+            number: 8,
+            state: "OPEN",
+            merged: false,
+            reviewDecision: null,
+            headRefName: "issue-43",
+            headRefOid: "def456",
+            comments: { nodes: [] },
+          },
+        ],
+      })
+    );
+    assert.deepStrictEqual(evidence.issues, {});
+    const merged = evidence.mergedBranches?.["42"];
+    assert.ok(merged);
+    assert.strictEqual(merged.number, 7);
+    assert.strictEqual(merged.merged, true);
+    // Open PR branches are not cleanup candidates.
+    assert.strictEqual(evidence.mergedBranches?.["43"], undefined);
+  });
+
+  it("does not report merged branches for in-scope issues", () => {
+    const evidence = parseEvidenceResponse(
+      evidenceResponse({
+        issues: [
+          {
+            number: 42,
+            labels: { nodes: [{ name: "agent" }] },
+            comments: { nodes: [] },
+          },
+        ],
+        pullRequests: [
+          {
+            number: 7,
+            state: "MERGED",
+            merged: true,
+            reviewDecision: null,
+            headRefName: "issue-42",
+            headRefOid: "abc123",
+            comments: { nodes: [] },
+          },
+        ],
+      })
+    );
+    assert.strictEqual(evidence.issues["42"].pr?.merged, true);
+    assert.deepStrictEqual(evidence.mergedBranches, {});
   });
 
   it("keeps legacy agent:* labels in scope", () => {
@@ -248,7 +324,6 @@ describe("parseEvidenceResponse", () => {
     assert.deepStrictEqual(issue.branch, {
       localSha: null,
       remoteSha: null,
-      lastStatus: null,
     });
   });
 
@@ -275,6 +350,8 @@ describe("parseEvidenceResponse", () => {
       })
     );
     assert.strictEqual(evidence.issues["42"].pr?.reviewDecision, null);
+    assert.strictEqual(evidence.issues["42"].pr?.isDraft, false);
+    assert.strictEqual(evidence.issues["42"].pr?.checkStatus, null);
   });
 
   it("throws when the response carries no repository data", () => {
@@ -317,7 +394,7 @@ function evidenceWithIssue(): Evidence {
         labels: ["agent"],
         comments: [],
         prComments: [],
-        branch: { localSha: null, remoteSha: null, lastStatus: null },
+        branch: { localSha: null, remoteSha: null },
         pr: null,
       },
     },
@@ -325,19 +402,13 @@ function evidenceWithIssue(): Evidence {
 }
 
 describe("mergeBranchEvidence", () => {
-  it("folds local shas and status tags into the evidence", () => {
+  it("folds local shas into the evidence", () => {
     const evidence = mergeBranchEvidence(evidenceWithIssue(), {
-      42: {
-        exists: true,
-        localSha: "aaa",
-        remoteSha: "bbb",
-        lastStatus: "proposed",
-      },
+      42: { exists: true, localSha: "aaa", remoteSha: "bbb" },
     });
     assert.deepStrictEqual(evidence.issues["42"].branch, {
       localSha: "aaa",
       remoteSha: "bbb",
-      lastStatus: "proposed",
     });
   });
 
@@ -345,7 +416,7 @@ describe("mergeBranchEvidence", () => {
     const evidence = evidenceWithIssue();
     evidence.issues["42"].branch.remoteSha = "graphql";
     mergeBranchEvidence(evidence, {
-      42: { exists: true, localSha: "aaa", remoteSha: "tracking", lastStatus: null },
+      42: { exists: true, localSha: "aaa", remoteSha: "tracking" },
     });
     assert.strictEqual(evidence.issues["42"].branch.remoteSha, "graphql");
   });
@@ -355,7 +426,6 @@ describe("mergeBranchEvidence", () => {
     assert.deepStrictEqual(evidence.issues["42"].branch, {
       localSha: null,
       remoteSha: null,
-      lastStatus: null,
     });
   });
 });
@@ -476,7 +546,6 @@ function gateEvidence(overrides: {
         branch: {
           localSha: null,
           remoteSha: null,
-          lastStatus: null,
           ...overrides.branch,
         },
         pr: overrides.pr !== undefined ? overrides.pr : null,
@@ -490,7 +559,9 @@ function gatePR(overrides: Partial<EvidencePR> = {}): EvidencePR {
     number: 7,
     state: "OPEN",
     merged: false,
+    isDraft: false,
     reviewDecision: null,
+    checkStatus: null,
     headRefName: "issue-42",
     headSha: "abc123",
     comments: [],
@@ -709,15 +780,74 @@ describe("evaluateGate", () => {
 
   it("does not fire on agent-produced branch and PR sha changes", () => {
     const previous = gateEvidence({
-      branch: { localSha: "aaa", remoteSha: "aaa", lastStatus: "pr-created" },
+      branch: { localSha: "aaa", remoteSha: "aaa" },
       pr: gatePR({ headSha: "aaa" }),
     });
     const fresh = gateEvidence({
-      branch: { localSha: "bbb", remoteSha: "bbb", lastStatus: "pr-ready" },
+      branch: { localSha: "bbb", remoteSha: "bbb" },
       pr: gatePR({ headSha: "bbb" }),
     });
     const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
     assert.strictEqual(decision.fire, false);
+  });
+
+  it("fires when the CI check status changes", () => {
+    const previous = gateEvidence({ pr: gatePR({ checkStatus: "PENDING" }) });
+    const fresh = gateEvidence({ pr: gatePR({ checkStatus: "FAILURE" }) });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+    assert.match(
+      decision.reasons.join("; "),
+      /CI check status for issue #42 changed from PENDING to FAILURE/
+    );
+  });
+
+  it("does not fire when the CI check status is unchanged", () => {
+    const previous = gateEvidence({ pr: gatePR({ checkStatus: "SUCCESS" }) });
+    const fresh = gateEvidence({ pr: gatePR({ checkStatus: "SUCCESS" }) });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, false);
+  });
+
+  it("does not fire when an approval is dismissed by the agent's own push", () => {
+    const previous = gateEvidence({
+      pr: gatePR({ reviewDecision: "APPROVED", headSha: "aaa", isDraft: true }),
+    });
+    const fresh = gateEvidence({
+      pr: gatePR({
+        reviewDecision: "REVIEW_REQUIRED",
+        headSha: "bbb",
+        isDraft: true,
+      }),
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(
+      decision.fire,
+      false,
+      "head sha advancement plus APPROVED -> REVIEW_REQUIRED is agent-produced"
+    );
+  });
+
+  it("fires when an approval is dismissed without a head sha change", () => {
+    const previous = gateEvidence({
+      pr: gatePR({ reviewDecision: "APPROVED", headSha: "aaa" }),
+    });
+    const fresh = gateEvidence({
+      pr: gatePR({ reviewDecision: "REVIEW_REQUIRED", headSha: "aaa" }),
+    });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(decision.fire, true);
+  });
+
+  it("does not fire on a draft-to-ready transition alone", () => {
+    const previous = gateEvidence({ pr: gatePR({ isDraft: true }) });
+    const fresh = gateEvidence({ pr: gatePR({ isDraft: false }) });
+    const decision = evaluateGate(previous, fresh, GATE_IDENTITY);
+    assert.strictEqual(
+      decision.fire,
+      false,
+      "the manager marking its own PR ready is agent-produced output"
+    );
   });
 
   it("does not fire on label changes within scope", () => {

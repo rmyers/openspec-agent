@@ -254,11 +254,11 @@ The agent processes GitHub issues through three phases:
 
 2. **Apply** (`agent:apply` label)
    - Agent creates a draft PR and implements changes
-   - Each task is committed with `agent-status:` tags for resume safety
+   - Each task is checked off in `tasks.md` and committed and pushed; the PR and tasks are the state record
    - PR is marked ready when all tasks complete
 
 3. **Archive** (`agent:archive` label)
-   - Agent merges the PR and archives the spec
+   - Agent syncs and archives the spec on the branch; the human re-approves and merges the PR
    - CI verifies the spec is archived before merge
 
 ## Viewing Documentation

@@ -19,9 +19,15 @@ services:
       - SESSIONS_DIR=/app/.pi/sessions
       - GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-rmyers-agent}
       - GIT_AUTHOR_EMAIL=${GIT_AUTHOR_EMAIL:-rmyers-agent@users.noreply.github.com}
+      # ssh-keygen signs commits through the proxy's agent socket; the private
+      # key never enters this container.
+      - SSH_AUTH_SOCK=/run/sign-sock/agent.sock
     volumes:
       - pi-sessions:/app/.pi/sessions
       - repo-data:/app/repo
+      - sign-sock:/run/sign-sock
+    secrets:
+      - git_signing_key.pub
     depends_on:
       - proxy
     networks:
@@ -39,6 +45,14 @@ services:
       - LLM_API_URL=${LLM_API_URL}
       - GITHUB_TOKEN=${GITHUB_TOKEN}
       - GIT_AUTH_USERNAME=${GIT_AUTH_USERNAME:-}
+      # Signing key (compose secret, proxy only) and the agent-protocol socket
+      # shared with the agent container.
+      - SIGNING_KEY_PATH=/run/secrets/git_signing_key
+      - AGENT_SOCKET_PATH=/run/sign-sock/agent.sock
+    volumes:
+      - sign-sock:/run/sign-sock
+    secrets:
+      - git_signing_key
     networks:
       - openspec-network
     restart: unless-stopped
@@ -46,6 +60,13 @@ services:
 volumes:
   pi-sessions:
   repo-data:
+  sign-sock:
+
+secrets:
+  git_signing_key:
+    file: ./secrets/git_signing_key
+  git_signing_key.pub:
+    file: ./secrets/git_signing_key.pub
 
 networks:
   openspec-network:

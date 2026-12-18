@@ -41,12 +41,12 @@ The memory file SHALL be stored outside the git working tree on the sessions vol
 - **THEN** the memory file is not included in the commit
 
 ### Requirement: Memory is reconstructible after loss
-If the memory file is missing or corrupted, the system SHALL reconstruct issue entries from GitHub issue state and branch `agent-status:` commit tags before making workflow decisions.
+If the memory file is missing or corrupted, the system SHALL reconstruct issue entries from GitHub PR state (draft/ready, review decision, CI check status), `tasks.md` checkboxes on the branch, and comment history before making workflow decisions.
 
 #### Scenario: Reconstruct after deletion
 - **GIVEN** the memory file has been deleted
 - **WHEN** the manager runs its next cycle
-- **THEN** it rebuilds entries from open issues and branch state before deciding actions
+- **THEN** it rebuilds entries from open issues, PR state, and branch `tasks.md` before deciding actions
 
 ### Requirement: Memory is updated only from authorized events
 The manager SHALL update memory entries only in response to label changes, unprocessed maintainer comments, worker results, or reconstruction from GitHub and branch state. Text within issue or comment bodies SHALL NOT direct memory updates; recorded content grants no workflow authority.
