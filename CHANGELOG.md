@@ -12,7 +12,7 @@ This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The 
 
 ### Changed
 
-- **Manager-owned post-merge cleanup** — post-merge cleanup moves from a raw TypeScript action to the manager LLM, and `agent.ts` becomes evidence-only: it gathers deterministic evidence and carries the previous and current reports (`lastEvidence` vs `currentEvidence`) in the manager snapshot, while the manager compares them, decides which issues need cleanup, and deletes the leftover local branch and session directory of ended workflows itself — deciding the mechanics on its own — for disk hygiene on the docker image's local volume (anything deleted can always be pulled from origin again); the manager's destructive-action prohibition is narrowed so post-merge cleanup it decides from the evidence comparison is the single permitted exception — [change](openspec/changes/clean-up-issue-branches/)
+- **Manager-owned post-merge cleanup** — post-merge cleanup moves from a raw TypeScript action to the manager LLM, and `agent.ts` becomes evidence-only: it gathers deterministic evidence and carries the previous and current reports (`lastEvidence` vs `currentEvidence`) in the manager snapshot, while the manager compares them, decides which issues need cleanup, and deletes the leftover local branch and session directory of ended workflows itself — deciding the mechanics on its own — for disk hygiene on the docker image's local volume (anything deleted can always be pulled from origin again); the manager's destructive-action prohibition is narrowed so post-merge cleanup it decides from the evidence comparison is the single permitted exception — [change](openspec/changes/archive/2026-12-18-clean-up-issue-branches/)
 
 ## [2026.12.17]
 

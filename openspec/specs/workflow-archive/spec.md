@@ -54,13 +54,13 @@ The agent SHALL run the archive-check CI gate on every pull request targeting `m
 - **THEN** the output includes a note that this test will fail until the PR is approved and the change is archived
 
 ### Requirement: Cleanup after PR merge
-The agent SHALL delete the local branch and session directory when the PR is merged.
+The manager SHALL delete the local branch and session directory when the PR is merged, deciding what to clean up and how itself, so out-of-date storage does not fill the disk.
 
 #### Scenario: Local cleanup after merge
 - **WHEN** the PR for issue #42 is merged
-- **THEN** the agent deletes local branch `issue-42` and session directory `.pi/sessions/42/`
+- **THEN** the manager deletes local branch `issue-42` and session directory `.pi/sessions/42/`
 
 #### Scenario: Remote branch already deleted
 - **GIVEN** GitHub has deleted the remote branch after merge
 - **WHEN** the agent polls and detects the remote branch is gone
-- **THEN** the agent cleans up the local branch and session
+- **THEN** the manager cleans up the local branch and session

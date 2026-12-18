@@ -66,15 +66,15 @@ Each issue SHALL have its own isolated Pi session that does not share state with
 - **THEN** each session has independent conversation history, model state, and tool context
 
 ### Requirement: Session cleanup after completion
-The agent SHALL delete the session directory when an issue's PR is merged or closed.
+The manager SHALL delete the session directory and the local issue branch when an issue's PR is merged or closed without merging, so out-of-date storage does not fill the disk. The manager SHALL decide what to clean up and how itself.
 
 #### Scenario: PR merged triggers cleanup
 - **WHEN** the PR for issue #42 is merged
-- **THEN** the agent deletes `.pi/sessions/42/` and the local branch `issue-42`
+- **THEN** the manager deletes local branch `issue-42` and `.pi/sessions/42/`
 
 #### Scenario: PR closed without merge
 - **WHEN** the PR for issue #42 is closed without merging
-- **THEN** the agent deletes `.pi/sessions/42/` and the local branch `issue-42`
+- **THEN** the manager deletes local branch `issue-42` and `.pi/sessions/42/`
 
 ### Requirement: Configure Pi to use proxy endpoint
 The agent SHALL configure Pi SDK to route LLM API requests through the proxy service instead of directly to the provider.
