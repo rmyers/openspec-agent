@@ -2,7 +2,7 @@
 
 ## 1. Fix the branch-cleanup flow (worktree-safe deletion)
 
-- [ ] 1.1 Rework the post-merge cleanup so the repository worktree is never asked to delete the branch it has checked out: check out `main` in `config.repoPath` before deleting `issue-<n>`, and treat "branch may not exist locally" as success (idempotent, silent on repeat cycles); verify with unit tests covering the merged-branch case, the missing-local-branch case, and the branch-checked-out-in-worktree case
+- [x] 1.1 Rework the post-merge cleanup so the repository worktree is never asked to delete the branch it has checked out: check out `main` in `config.repoPath` before deleting `issue-<n>`, and treat "branch may not exist locally" as success (idempotent, silent on repeat cycles); verify with unit tests covering the merged-branch case, the missing-local-branch case, and the branch-checked-out-in-worktree case
 
 ## 2. Move cleanup to the manager LLM (minimal TS)
 

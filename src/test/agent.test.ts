@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "dotenv";
@@ -13,6 +13,7 @@ import {
   buildGhApiArgs,
   createAttributionExtensionFactory,
   readBranchEvidence,
+  cleanupIssueBranch,
 } from "../agent.js";
 
 // Load .env file for tests
@@ -251,6 +252,185 @@ describe("readBranchEvidence", () => {
       });
     } finally {
       cleanup();
+    }
+  });
+});
+
+describe("cleanupIssueBranch", () => {
+  // Throwaway repository whose default branch is always `main`, plus a
+  // sessions directory for the issue session artifacts.
+  function makeCleanupFixture(): {
+    repoDir: string;
+    sessionsDir: string;
+    branchExists: () => boolean;
+    cleanup: () => void;
+  } {
+    const root = mkdtempSync(join(tmpdir(), "openspec-agent-cleanup-"));
+    const repoDir = join(root, "repo");
+    const sessionsDir = join(root, "sessions");
+    mkdirSync(repoDir);
+    mkdirSync(sessionsDir);
+    const git = (args: string[]): string =>
+      execFileSync("git", args, {
+        cwd: repoDir,
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+      }).trim();
+    git(["init", repoDir]);
+    git(["config", "user.name", "test"]);
+    git(["config", "user.email", "test@example.com"]);
+    git(["commit", "--allow-empty", "-m", "init"]);
+    const current = git(["rev-parse", "--abbrev-ref", "HEAD"]);
+    if (current !== "main") {
+      git(["branch", "-m", "main"]);
+    }
+    return {
+      repoDir,
+      sessionsDir,
+      branchExists: () => {
+        try {
+          execFileSync(
+            "git",
+            ["show-ref", "--verify", "--quiet", "refs/heads/issue-42"],
+            { cwd: repoDir, stdio: "pipe" }
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      cleanup: () => rmSync(root, { recursive: true, force: true }),
+    };
+  }
+
+  function createIssueBranch(fixture: ReturnType<typeof makeCleanupFixture>): void {
+    execFileSync("git", ["checkout", "-b", "issue-42"], {
+      cwd: fixture.repoDir,
+      stdio: "pipe",
+    });
+    writeFileSync(join(fixture.repoDir, "notes.md"), "issue 42\n", "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: fixture.repoDir, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "work on issue 42"], {
+      cwd: fixture.repoDir,
+      stdio: "pipe",
+    });
+  }
+
+  it("deletes the merged branch and the session directory", () => {
+    const fixture = makeCleanupFixture();
+    try {
+      createIssueBranch(fixture);
+      execFileSync("git", ["checkout", "main"], {
+        cwd: fixture.repoDir,
+        stdio: "pipe",
+      });
+      mkdirSync(join(fixture.sessionsDir, "42"), { recursive: true });
+      writeFileSync(join(fixture.sessionsDir, "42", "session.json"), "{}", "utf8");
+
+      const outcome = cleanupIssueBranch(fixture.repoDir, fixture.sessionsDir, 42);
+
+      assert.strictEqual(outcome.error, null);
+      assert.strictEqual(outcome.branchGone, true);
+      assert.strictEqual(outcome.sessionGone, true);
+      assert.strictEqual(outcome.acted, true);
+      assert.ok(!fixture.branchExists(), "the local issue branch must be gone");
+      assert.ok(
+        !existsSync(join(fixture.sessionsDir, "42")),
+        "the session directory must be gone"
+      );
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("treats a missing local branch as success and still deletes the session", () => {
+    const fixture = makeCleanupFixture();
+    try {
+      mkdirSync(join(fixture.sessionsDir, "42"), { recursive: true });
+      writeFileSync(join(fixture.sessionsDir, "42", "session.json"), "{}", "utf8");
+
+      const outcome = cleanupIssueBranch(fixture.repoDir, fixture.sessionsDir, 42);
+
+      assert.strictEqual(outcome.error, null);
+      assert.strictEqual(outcome.branchGone, true);
+      assert.strictEqual(outcome.sessionGone, true);
+      assert.ok(
+        !existsSync(join(fixture.sessionsDir, "42")),
+        "the session directory must be gone"
+      );
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("checks out main before deleting a branch the worktree has checked out", () => {
+    const fixture = makeCleanupFixture();
+    try {
+      createIssueBranch(fixture);
+      // Leave the worktree ON the issue branch — the exact state that made
+      // the old cleanup fail with "cannot delete branch used by worktree".
+      execFileSync("git", ["checkout", "issue-42"], {
+        cwd: fixture.repoDir,
+        stdio: "pipe",
+      });
+
+      const outcome = cleanupIssueBranch(fixture.repoDir, fixture.sessionsDir, 42);
+
+      assert.strictEqual(outcome.error, null);
+      assert.strictEqual(outcome.branchGone, true);
+      assert.ok(!fixture.branchExists(), "the local issue branch must be gone");
+      const head = execFileSync(
+        "git",
+        ["rev-parse", "--abbrev-ref", "HEAD"],
+        { cwd: fixture.repoDir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }
+      ).trim();
+      assert.strictEqual(head, "main", "the worktree must end up on main");
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("is idempotent and silent when nothing remains", () => {
+    const fixture = makeCleanupFixture();
+    try {
+      createIssueBranch(fixture);
+      execFileSync("git", ["checkout", "main"], { cwd: fixture.repoDir, stdio: "pipe" });
+
+      const first = cleanupIssueBranch(fixture.repoDir, fixture.sessionsDir, 42);
+      assert.strictEqual(first.error, null);
+      assert.strictEqual(first.acted, true);
+
+      const second = cleanupIssueBranch(fixture.repoDir, fixture.sessionsDir, 42);
+      assert.strictEqual(second.error, null);
+      assert.strictEqual(second.branchGone, true);
+      assert.strictEqual(second.sessionGone, true);
+      assert.strictEqual(second.acted, false, "a repeat cycle must not act");
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("reports a retryable error when main cannot be checked out", () => {
+    const fixture = makeCleanupFixture();
+    try {
+      createIssueBranch(fixture);
+      // Remove main so the worktree cannot move off the issue branch.
+      execFileSync("git", ["branch", "-D", "main"], {
+        cwd: fixture.repoDir,
+        stdio: "pipe",
+      });
+      execFileSync("git", ["checkout", "issue-42"], {
+        cwd: fixture.repoDir,
+        stdio: "pipe",
+      });
+
+      const outcome = cleanupIssueBranch(fixture.repoDir, fixture.sessionsDir, 42);
+
+      assert.ok(outcome.error, "the failure must be reported for a later retry");
+      assert.strictEqual(outcome.branchGone, false);
+      assert.ok(fixture.branchExists(), "the branch must survive a failed cleanup");
+    } finally {
+      fixture.cleanup();
     }
   });
 });
