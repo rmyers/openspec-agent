@@ -376,6 +376,33 @@ describe("buildSnapshot", () => {
     assert.strictEqual(snapshot.issues[0].number, 42);
   });
 
+  it("carries cleanup targets into the snapshot", () => {
+    const snapshot = buildSnapshot({
+      issues: [makeIssue({ number: 42, labels: ["agent"] })],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+      cleanupTargets: [
+        { issueNumber: 42, reason: "merged" },
+        { issueNumber: 7, reason: "closed" },
+      ],
+    });
+    assert.deepStrictEqual(snapshot.cleanupTargets, [
+      { issueNumber: 42, reason: "merged" },
+      { issueNumber: 7, reason: "closed" },
+    ]);
+  });
+
+  it("defaults cleanup targets to an empty list", () => {
+    const snapshot = buildSnapshot({
+      issues: [],
+      maintainers: ["alice"],
+      agentLogin: "bot",
+      memory: "# Agent Memory",
+    });
+    assert.deepStrictEqual(snapshot.cleanupTargets, []);
+  });
+
   it("carries PR fields from the fresh evidence", () => {
     const snapshot = buildSnapshot({
       issues: [makeIssue()],
@@ -780,6 +807,7 @@ describe("buildManagerSystemPrompt", () => {
     proxyUrl: "http://proxy:8080",
     memoryPath: "/data/.pi/sessions/memory.md",
     evidencePath: "/data/.pi/sessions/evidence.json",
+    sessionsDir: "/data/.pi/sessions",
   });
 
   it("encodes the decision rules", () => {
@@ -1087,6 +1115,54 @@ describe("buildManagerSystemPrompt", () => {
     assert.match(prompt, /never delete branches, PRs, or sessions/);
     assert.match(prompt, /Force-pushing an issue's own feature branch is allowed/);
     assert.match(prompt, /Never force-push or modify `main`/);
+  });
+
+  it("narrows the destructive-action rule to post-merge cleanup of listed targets", () => {
+    assert.match(
+      prompt,
+      /The single exception is post-merge cleanup of merged or closed issues/
+    );
+    assert.match(prompt, /cleanupTargets/);
+    assert.match(
+      prompt,
+      /checking out `main`, deleting the local branch `issue-<n>`, and deleting its session directory are permitted/
+    );
+  });
+
+  it("encodes the post-merge cleanup playbook", () => {
+    assert.match(prompt, /## Post-merge cleanup playbook/);
+    // Worktree-safe order: main is checked out before the branch deletion.
+    assert.match(prompt, /git checkout main/);
+    assert.match(
+      prompt,
+      /git refuses to delete a branch a worktree has checked out/
+    );
+    assert.match(prompt, /git branch -D issue-<number>/);
+    // A missing local branch is success, not an error.
+    assert.match(
+      prompt,
+      /A local branch that does not exist is success, not an error/
+    );
+    // The session directory is deleted after the branch.
+    assert.match(prompt, /Delete the session directory/);
+    assert.match(prompt, /\/data\/\.pi\/sessions\/<number>\//);
+    // Completion is recorded in memory; failure retries on a later cycle.
+    assert.match(prompt, /cleanup: complete/);
+    assert.match(prompt, /retry on a later cycle/);
+    // Cleanup is manager-owned and scoped to the listed targets.
+    assert.match(prompt, /never delegate it to a worker/);
+    assert.match(prompt, /never clean up any issue not listed in `cleanupTargets`/);
+  });
+
+  it("keeps the cleanup playbook scoped: no other destructive action is permitted", () => {
+    assert.match(
+      prompt,
+      /Never delete any other branch, PR, or session/
+    );
+    assert.match(
+      prompt,
+      /never operate on `main` beyond checking it out as the first cleanup step/
+    );
   });
 
   it("includes the reconstruct-on-loss instruction", () => {

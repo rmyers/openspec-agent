@@ -381,6 +381,7 @@ export class Agent {
       proxyUrl: this.config.proxyUrl,
       memoryPath: resolve(memoryFilePath(this.config.sessionsDir)),
       evidencePath: resolve(evidenceFilePath(this.config.sessionsDir)),
+      sessionsDir: resolve(this.config.sessionsDir),
     });
 
     const { runtime, managerModel } = await this.createModelRuntime();
