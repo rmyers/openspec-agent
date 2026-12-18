@@ -83,7 +83,7 @@ The agent SHALL record a maintainer's approval of a proposal-stage draft PR in t
 - **THEN** `proposal.md` carries an `## Approval` section with `status: proposed` and no approver
 
 ### Requirement: Watch for maintainer feedback during review
-The agent SHALL monitor pull request comments, reviews, and CI check status, and rerun the apply workflow only when unprocessed maintainer input requests changes (a `CHANGES_REQUESTED` review or a PR comment) or CI checks fail on the ready PR. An approval by a maintainer on a ready-for-review PR triggers sync and archive — the agent commits the archived artifacts and never merges; an approval on a proposal-stage draft PR is apply intent and starts implementation instead.
+The agent SHALL monitor pull request comments and reviews from maintainers and rerun the apply workflow only when unprocessed maintainer input requests changes (a `CHANGES_REQUESTED` review or a PR comment). An approval by a maintainer hands off to the archive stage. Each processed piece of review feedback SHALL be acknowledged with a `:eyes:` reaction on that comment or review, and the response SHALL answer the feedback directly, stating the reason for any decline.
 
 #### Scenario: Maintainer requests changes on PR
 - **GIVEN** a PR is in review state
@@ -98,7 +98,7 @@ The agent SHALL monitor pull request comments, reviews, and CI check status, and
 #### Scenario: Approval hands off to archive
 - **GIVEN** a PR is ready for review
 - **WHEN** a maintainer submits an approving review
-- **THEN** the agent delegates sync and archive instead of rerunning apply, and never merges
+- **THEN** the agent proceeds to the archive stage instead of rerunning apply
 
 #### Scenario: CI failure revises implementation
 - **GIVEN** a PR is ready for review and its CI checks fail
@@ -114,6 +114,21 @@ The agent SHALL monitor pull request comments, reviews, and CI check status, and
 - **GIVEN** a PR is in review state
 - **WHEN** a non-maintainer comments on the PR
 - **THEN** the agent ignores the comment
+
+#### Scenario: Review comment acknowledged on pickup
+- **GIVEN** a maintainer left an unprocessed inline review comment on the PR for issue 42
+- **WHEN** the agent picks it up for implementation revision
+- **THEN** that comment carries the agent's `:eyes:` reaction and memory records it
+
+#### Scenario: Response answers the review point directly
+- **GIVEN** a maintainer review comment asked for a change on the PR for issue 42
+- **WHEN** the agent posts its response after revising
+- **THEN** the response names the review point it answers and what changed
+
+#### Scenario: Declined review request explained
+- **GIVEN** a maintainer review comment requests a change the agent will not make
+- **WHEN** the agent responds on the PR
+- **THEN** the response states exactly why the request is declined and what it did instead
 
 ### Requirement: Rebase before marking ready
 The agent SHALL rebase the branch on the base branch before marking the PR ready.
