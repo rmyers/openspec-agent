@@ -21,6 +21,10 @@ export interface PollingFlags {
 
 export const FLAGS_FILENAME = "flags.json";
 
+// When flags.json turns polling off (pollIntervalMs: 0), the loop stays alive
+// and re-reads the file on this fixed interval instead of spinning.
+export const FLAGS_OFF_RECHECK_INTERVAL_MS = 30_000;
+
 /** Path of the flags file inside a sessions directory. */
 export function flagsPath(sessionsDir: string): string {
   return join(sessionsDir, FLAGS_FILENAME);
@@ -97,6 +101,25 @@ export function parseFlags(raw: string, defaultPollIntervalMs: number): PollingF
   }
 
   return flags;
+}
+
+/**
+ * Returns whether a feature is enabled: a feature listed as false is disabled;
+ * an unlisted feature defaults to enabled.
+ */
+export function isFeatureEnabled(flags: PollingFlags, feature: string): boolean {
+  return flags.features[feature] !== false;
+}
+
+/**
+ * Returns the milliseconds the polling loop should wait before its next cycle.
+ * A poll interval of 0 means polling is off; the loop then re-checks the flags
+ * file on a small fixed interval so it never spins.
+ */
+export function effectiveWaitMs(flags: PollingFlags): number {
+  return flags.pollIntervalMs > 0
+    ? flags.pollIntervalMs
+    : FLAGS_OFF_RECHECK_INTERVAL_MS;
 }
 
 /**
