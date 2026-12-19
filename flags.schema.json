@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/rmyers/openspec-agent/flags.schema.json",
+  "title": "openspec-agent polling flags",
+  "description": "Schema for flags.json, the single control surface for polling behavior. The file lives in the shared sessions directory (default: <SESSIONS_DIR>/flags.json, e.g. /app/.pi/sessions/flags.json) so both the dashboard container and the polling agent can read it. A missing or malformed file falls back to defaults: all features on and the configured POLL_INTERVAL.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "features": {
+      "type": "object",
+      "description": "Per-feature enable/disable toggles. Any feature not listed here is enabled; set it to false to skip it entirely.",
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "pollIntervalMs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Poll frequency override in milliseconds. 0 disables polling entirely. When omitted, the agent uses the configured POLL_INTERVAL."
+    }
+  }
+}

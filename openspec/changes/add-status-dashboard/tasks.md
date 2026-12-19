@@ -2,7 +2,7 @@
 
 ## 1. flags.json contract and polling-agent integration
 
-- [ ] 1.1 Define the `flags.json` schema (feature toggles and poll frequency overrides) and document it; place it where both the dashboard container and the polling agent can read it
+- [x] 1.1 Define the `flags.json` schema (feature toggles and poll frequency overrides) and document it; place it where both the dashboard container and the polling agent can read it
 - [ ] 1.2 Make the polling loop read `flags.json` first each cycle: honor feature enable/disable flags and the configured poll frequency, including turning polling off entirely; verify with unit tests in `src/test/` that defaults apply when the file is missing or malformed
 
 ## 2. Dashboard container (express + vanilla JS)
