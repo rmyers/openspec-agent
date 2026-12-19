@@ -154,6 +154,53 @@ Manager wake-up signals live under the `signals` key of the evidence file — th
 
 > added: [2026.12.15](../CHANGELOG.md#20261215)
 
+## Status Dashboard
+
+The status dashboard is a **separate container** from the agent polling loop:
+either an express server serving a static vanilla-JS page, added to
+`docker-compose.yml` on the existing `openspec-network` (service `dashboard`,
+container `openspec-dashboard`, listening on port 3001 by default via
+`DASHBOARD_PORT`). It is a pure reader of the agent's state: the shared
+`pi-sessions` volume is mounted **read-only** (`:ro`), the server code only
+ever calls `readFileSync`/`statSync`, it never imports agent code, and it never
+participates in the polling loop. The docsify CLI (used for the docs via
+`npm run docs`) was evaluated and rejected as a host: it has no server-side
+data layer, cannot read the session state files, and would put the dashboard
+inside the agent container, sharing its lifecycle and filesystem access.
+
+### Status contract
+
+The server exposes one JSON endpoint, `GET /api/status`, aggregating the state
+files the agent already writes (`evidence.json`, `flags.json`, and per-issue
+session directories) into four fields:
+
+- **Last poll time** — the mtime of `evidence.json`, the last-poll signal (the
+  agent rewrites the file on every poll)
+- **Current poll interval** — the effective `pollIntervalMs` in force, resolved
+  the same way the agent resolves it: `flags.json` wins when present and valid,
+  otherwise the configured `POLL_INTERVAL` default
+- **Active issues** — issues carrying agent-side work: an open (unmerged) pull
+  request, or a local/remote issue branch, each summarized with its labels, PR
+  state (number, state, draft flag, review decision), and branch shas
+- **Recent activity** — the most recent 20 issue/PR/review comments as a flat
+  stream, carrying only identifiers, authors, and timestamps — never bodies
+
+A corrupt or missing state file never fails the dashboard: it reports what it
+can see. The static page (`dashboard/public/`) renders the endpoint with
+vanilla JS and no client-side dependencies.
+
+### flags.json: feature and frequency controls
+
+`flags.json` in the shared sessions directory is the single control surface for
+polling behavior, read by both containers: per-feature enable/disable toggles
+(`features`) and an optional poll frequency override (`pollIntervalMs`, where
+`0` disables polling entirely). A missing or malformed file falls back to
+defaults — all features on and the configured `POLL_INTERVAL` — so the flags
+layer can never wedge the agent. See [flags.json: polling control surface](flags.md)
+for the full contract.
+
+> added: [2026.12.19](../CHANGELOG.md#20261219)
+
 ## Key Design Decisions
 
 ### 1. Pi.dev SDK Integration

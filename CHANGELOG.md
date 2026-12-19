@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The application is built through OpenSpec changes: each change is a proposal, an implementation, and an archived record of how the app was built. Every version below corresponds to one or more OpenSpec changes, linked to their archived artifacts, and documentation sections cite the version in which a feature was introduced so it can be traced back here.
 
+## [2026.12.19]
+
+### Added
+
+- **Status dashboard** — a separate read-only container (express server serving a static vanilla-JS page, on the existing compose network) that aggregates the agent's session state files into a live status view: last poll time, current poll interval, active issues, and recent activity; plus `flags.json` as the single control surface for polling behavior, with per-feature enable/disable toggles and an optional poll frequency override (`pollIntervalMs`, `0` disables polling) read by the polling loop each cycle before any other work, falling back to defaults when missing or malformed — [change](openspec/changes/add-status-dashboard/)
+
 ## [2026.12.18]
 
 ### Added

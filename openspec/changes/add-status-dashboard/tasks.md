@@ -13,8 +13,8 @@
 
 ## 3. Documentation
 
-- [ ] 3.1 Add a "Status dashboard" section to `docs/architecture.md` describing the dashboard container, the status contract, and the `flags.json` feature/frequency controls; update `docs/usage.md` with operator instructions
-- [ ] 3.2 Update `CHANGELOG.md` with the new capability
+- [x] 3.1 Add a "Status dashboard" section to `docs/architecture.md` describing the dashboard container, the status contract, and the `flags.json` feature/frequency controls; update `docs/usage.md` with operator instructions
+- [x] 3.2 Update `CHANGELOG.md` with the new capability
 
 ## 4. Verification
 
