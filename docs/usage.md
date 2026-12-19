@@ -243,6 +243,66 @@ npm start
 - `git` and `gh` (GitHub CLI) must be installed and authenticated
 - The agent shells out to these tools, so they must be available in your PATH
 
+## Status Dashboard
+
+The dashboard is a separate, read-only container (service `dashboard`,
+container `openspec-dashboard`) that shows the agent's live state. It never
+writes state and never touches the polling loop: the shared `pi-sessions`
+volume is mounted read-only.
+
+### Viewing the dashboard
+
+Start it with the rest of the stack:
+
+```bash
+docker compose up -d dashboard
+```
+
+Then open `http://localhost:3001` (the port comes from `DASHBOARD_PORT`,
+default 3001). The page renders four things, all sourced from the agent's
+session state files via `GET /api/status`:
+
+- **Last poll time** — when the agent last rewrote its evidence file
+- **Current poll interval** — the effective interval in force, including any
+  `flags.json` override
+- **Active issues** — issues with an open (unmerged) PR or a tracked issue
+  branch, with labels and PR state
+- **Recent activity** — the newest 20 issue/PR comments (authors and
+timestamps only, never bodies)
+
+A corrupt or missing state file never breaks the view: it reports what it can
+see.
+
+### Controlling polling via flags.json
+
+`flags.json` in the shared sessions directory (`<SESSIONS_DIR>/flags.json`,
+e.g. `/app/.pi/sessions/flags.json`) is the single control surface for
+polling behavior. The polling loop reads it first each cycle, so changes take
+effect without a redeploy or restart. See [flags.json: polling control
+surface](flags.md) for the full contract; the quick version:
+
+- **Enable/disable a feature**: set it to `false` under `features` (a feature
+  not listed is enabled).
+- **Adjust poll frequency**: set `pollIntervalMs` (integer milliseconds; `0`
+  disables polling entirely). Omit it to fall back to the configured
+  `POLL_INTERVAL`.
+
+```bash
+docker compose exec agent sh -c 'cat > /app/.pi/sessions/flags.json <<EOF
+{
+  "features": {
+    "status-dashboard": true
+  },
+  "pollIntervalMs": 120000
+}
+EOF'
+```
+
+A missing or malformed file (unparsable JSON, wrong shape, or an invalid poll
+interval) falls back to defaults — all features on and the configured
+`POLL_INTERVAL` — with a warning logged. The flags layer can never wedge the
+agent.
+
 ## Workflow
 
 The agent processes GitHub issues through three phases:

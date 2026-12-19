@@ -1,4 +1,5 @@
 - [Home](/)
 - [Usage](/docs/usage.md)
 - [Architecture](/docs/architecture.md)
+- [Flags](/docs/flags.md)
 - [Specifications](/openspec/specs/README.md)

@@ -11,6 +11,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { AgentConfig } from "./config.js";
 import {
+  effectiveWaitMs,
+  isFeatureEnabled,
+  loadFlags,
+  type PollingFlags,
+} from "./flags.js";
+import {
   buildManagerSystemPrompt,
   buildSnapshot,
   createDelegateTool,
@@ -213,17 +219,29 @@ export class Agent {
     this.config = config;
   }
 
+  // currentFlags reads flags.json at the top of each cycle so toggle and
+  // frequency changes take effect without a restart. A missing or malformed
+  // file falls back to defaults (all features on, configured poll interval).
+  private currentFlags(): PollingFlags {
+    return loadFlags(this.config.sessionsDir, this.config.pollIntervalMs);
+  }
+
   async run(): Promise<void> {
     this.running = true;
     while (this.running) {
-      try {
-        await this.pollOnce();
-      } catch (err) {
-        console.error("Agent poll error:", err);
+      const flags = this.currentFlags();
+      if (flags.pollIntervalMs > 0 && isFeatureEnabled(flags, "polling")) {
+        try {
+          await this.pollOnce();
+        } catch (err) {
+          console.error("Agent poll error:", err);
+        }
+      } else if (flags.pollIntervalMs === 0) {
+        console.log("Polling is off (pollIntervalMs: 0); skipping this cycle");
+      } else {
+        console.log("Polling feature is disabled by flags; skipping this cycle");
       }
-      await new Promise((resolve) =>
-        setTimeout(resolve, this.config.pollIntervalMs)
-      );
+      await new Promise((resolve) => setTimeout(resolve, effectiveWaitMs(flags)));
     }
   }
 

@@ -34,6 +34,24 @@ services:
       - openspec-network
     restart: unless-stopped
 
+  dashboard:
+    build:
+      context: ./dashboard
+    container_name: openspec-dashboard
+    environment:
+      - SESSIONS_DIR=/app/.pi/sessions
+      - POLL_INTERVAL=${POLL_INTERVAL:-60000}
+      - DASHBOARD_PORT=3001
+    ports:
+      # Host-to-container mapping for the express server (DASHBOARD_PORT).
+      - "3001:3001"
+    volumes:
+      # Read-only: the dashboard is a pure reader of the agent's session state.
+      - pi-sessions:/app/.pi/sessions:ro
+    networks:
+      - openspec-network
+    restart: unless-stopped
+
   proxy:
     build:
       context: ./proxy
