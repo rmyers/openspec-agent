@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenSpec Agent — Status</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff;
+        --fg: #1a1a1a;
+        --muted: #6b7280;
+        --border: #e5e7eb;
+        --accent: #2563eb;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #111827;
+          --fg: #f9fafb;
+          --muted: #9ca3af;
+          --border: #374151;
+          --accent: #60a5fa;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 2rem 1rem 4rem;
+      }
+      h1 {
+        font-size: 1.5rem;
+        margin: 0 0 0.25rem;
+      }
+      .subtitle {
+        color: var(--muted);
+        margin: 0 0 2rem;
+        font-size: 0.875rem;
+      }
+      section {
+        margin-bottom: 2rem;
+      }
+      h2 {
+        font-size: 1rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+        margin: 0 0 0.75rem;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 1rem;
+      }
+      .card {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 1rem;
+      }
+      .card .label {
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+        margin: 0 0 0.5rem;
+      }
+      .card .value {
+        font-size: 1.25rem;
+        font-weight: 600;
+        margin: 0;
+        word-break: break-word;
+      }
+      .value.mono,
+      td.mono {
+        font-family: ui-monospace, "SF Mono", "Cascadia Mono", monospace;
+        font-size: 0.875rem;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.875rem;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 0.5rem 0.75rem;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+      th {
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+      }
+      .badge {
+        display: inline-block;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 0.125rem 0.5rem;
+        font-size: 0.75rem;
+        margin: 0 0.25rem 0.25rem 0;
+      }
+      .empty {
+        color: var(--muted);
+        font-style: italic;
+      }
+      .error {
+        color: #dc2626;
+      }
+      footer {
+        color: var(--muted);
+        font-size: 0.75rem;
+        margin-top: 2rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>OpenSpec Agent — Status</h1>
+      <p class="subtitle">
+        Read-only view of the agent's session state. Refreshes automatically.
+      </p>
+
+      <section aria-label="Polling status">
+        <h2>Polling</h2>
+        <div class="grid">
+          <div class="card">
+            <p class="label">Last poll time</p>
+            <p class="value" id="last-poll-time">—</p>
+          </div>
+          <div class="card">
+            <p class="label">Current poll interval</p>
+            <p class="value" id="poll-interval">—</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Active issues">
+        <h2>Active issues</h2>
+        <div id="active-issues"></div>
+      </section>
+
+      <section aria-label="Recent activity">
+        <h2>Recent activity</h2>
+        <div id="recent-activity"></div>
+      </section>
+
+      <footer id="footer">Waiting for status…</footer>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

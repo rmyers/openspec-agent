@@ -1,0 +1,16 @@
+{
+  "name": "openspec-status-dashboard",
+  "version": "2026.12.19",
+  "description": "Read-only status dashboard for the openspec-agent: express server serving a static vanilla-JS page that aggregates the agent's session state files.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

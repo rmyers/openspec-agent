@@ -7,9 +7,9 @@
 
 ## 2. Dashboard container (express + vanilla JS)
 
-- [ ] 2.1 Scaffold the dashboard as a separate container/service (not part of the `agent.ts` loop): express server serving a static vanilla-JS page, added to `docker-compose.yml` on the existing network
-- [ ] 2.2 Implement the read-only status view: last poll time, current poll interval, active issues, and recent activity, sourced from the agent's session state files; no writes and no agent imports
-- [ ] 2.3 Evaluate serving the dashboard through the existing docsify CLI versus the dedicated express server; record the chosen approach and rationale in the change's design notes
+- [x] 2.1 Scaffold the dashboard as a separate container/service (not part of the `agent.ts` loop): express server serving a static vanilla-JS page, added to `docker-compose.yml` on the existing network
+- [x] 2.2 Implement the read-only status view: last poll time, current poll interval, active issues, and recent activity, sourced from the agent's session state files; no writes and no agent imports
+- [x] 2.3 Evaluate serving the dashboard through the existing docsify CLI versus the dedicated express server; record the chosen approach and rationale in the change's design notes
 
 ## 3. Documentation
 
