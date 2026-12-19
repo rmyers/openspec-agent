@@ -8,7 +8,7 @@ This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The 
 
 ### Added
 
-- **Status dashboard** — a separate read-only container (express server serving a static vanilla-JS page, on the existing compose network) that aggregates the agent's session state files into a live status view: last poll time, current poll interval, active issues, and recent activity; plus `flags.json` as the single control surface for polling behavior, with per-feature enable/disable toggles and an optional poll frequency override (`pollIntervalMs`, `0` disables polling) read by the polling loop each cycle before any other work, falling back to defaults when missing or malformed — [change](openspec/changes/add-status-dashboard/)
+- **Status dashboard** — a separate read-only container (express server serving a static vanilla-JS page, on the existing compose network) that aggregates the agent's session state files into a live status view: last poll time, current poll interval, active issues, and recent activity; plus `flags.json` as the single control surface for polling behavior, with per-feature enable/disable toggles and an optional poll frequency override (`pollIntervalMs`, `0` disables polling) read by the polling loop each cycle before any other work, falling back to defaults when missing or malformed — [change](openspec/changes/archive/2026-12-19-add-status-dashboard/)
 
 ## [2026.12.18]
 
