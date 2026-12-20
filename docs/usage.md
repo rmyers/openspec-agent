@@ -114,13 +114,11 @@ Recommended for production use. GitHub Apps provide short-lived installation tok
 8. Generate a installation token or use the app's credentials with your proxy
 9. Set `GITHUB_TOKEN` in your `.env` file
 
-### Create Issue Labels
+### Create the agent label
 
-Create these labels in your repository (Issues → Labels):
+Create this label in your repository (**Issues → Labels**):
 
-- `agent:propose` - Triggers proposal creation
-- `agent:apply` - Triggers implementation
-- `agent:archive` - Triggers spec archiving and PR merge
+- `agent` — opt-in label that triggers the agent to process the issue
 
 ### Configure Maintainers
 
@@ -305,19 +303,18 @@ agent.
 
 ## Workflow
 
-The agent processes GitHub issues through three phases:
+The agent polls for issues with the `agent` label. Once an issue is labeled, the agent processes it through three phases:
 
-1. **Propose** (`agent:propose` label)
+1. **Propose**
    - Agent creates a proposal and comments on the issue
    - Maintainers review and provide feedback
-   - Change label to `agent:apply` when ready
 
-2. **Apply** (`agent:apply` label)
+2. **Apply**
    - Agent creates a draft PR and implements changes
    - Each task is checked off in `tasks.md` and committed and pushed; the PR and tasks are the state record
    - PR is marked ready when all tasks complete
 
-3. **Archive** (`agent:archive` label)
+3. **Archive**
    - Agent syncs and archives the spec on the branch; the human re-approves and merges the PR
    - CI verifies the spec is archived before merge
 
@@ -351,7 +348,7 @@ This starts a local server at `http://localhost:3000` with live reload. The docu
 ### Agent not responding to issues
 
 **Checklist**:
-- Issue has one of the agent labels (`agent:propose`, `agent:apply`, `agent:archive`)
+- Issue has the `agent` label
 - Issue author is in the `MAINTAINERS` list
 - Agent container is running: `docker-compose logs agent`
 - Proxy container is running: `docker-compose logs proxy`

@@ -1,0 +1,6 @@
+services:
+  agent:
+    volumes:
+      - ./src:/app/src:ro
+      - ./dist:/app/dist
+    command: ["node", "--watch", "dist/index.js"]
