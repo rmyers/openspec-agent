@@ -8,9 +8,11 @@ The OpenSpec Agent automates the workflow of proposing, implementing, and archiv
 
 ## Workflow
 
-1. **Propose**: Issue labeled `agent:propose` triggers proposal creation
-2. **Apply**: Issue labeled `agent:apply` triggers implementation with per-task commits
-3. **Archive**: Issue labeled `agent:archive` triggers spec archiving on the branch; the human re-approves and merges the PR
+The agent polls for issues with the `agent` label. Once an issue is labeled, the agent processes it through three phases:
+
+1. **Propose**: Agent creates a proposal and comments on the issue
+2. **Apply**: Agent creates a draft PR and implements changes with per-task commits
+3. **Archive**: Agent syncs and archives the spec on the branch; the human re-approves and merges the PR
 
 ## Architecture
 
@@ -24,6 +26,7 @@ The OpenSpec Agent automates the workflow of proposing, implementing, and archiv
 
 ## Documentation
 
+- [Getting Started](docs/getting-started.md) - Step-by-step setup on a Mac, from toolchain to running stack
 - [Usage Guide](docs/usage.md) - Setup, configuration, GitHub access, and troubleshooting
 - [Architecture](docs/architecture.md) - Detailed system architecture and design decisions
 - [Specifications](openspec/specs/README.md) - System capabilities and requirements index
@@ -95,27 +98,21 @@ This starts both the agent and proxy containers with proper isolation.
 
 ### Running Locally
 
+For development, run the agent in Docker with file watching:
+
 ```bash
-# Install dependencies
-npm install
-
-# Build
-npm run build
-
-# Run tests
-npm test
-
-# Start agent
-npm start
+make dev
 ```
+
+This starts both containers with the agent's source mounted and Node.js watching for changes.
 
 ## CI Integration
 
-The CI pipeline includes a check that verifies specs are archived before merging PRs with the `agent:archive` label. This prevents out-of-order merges and ensures workflow integrity.
+The CI pipeline includes a check that verifies specs are archived before merging. This prevents out-of-order merges and ensures workflow integrity.
 
 ### Archive Check
 
-When a PR has the `agent:archive` label:
+On every pull request to `main`:
 1. CI checks if the spec is archived in `openspec/changes/archive/`
 2. If not archived, the check fails with a clear error message
 3. The agent must archive the spec before the PR can be merged
@@ -188,7 +185,7 @@ ISC
 | `make test` | Run tests with node:test |
 | `make test-watch` | Run tests in watch mode |
 | `make start` | Start the agent |
-| `make dev` | Run TypeScript in watch mode |
+| `make dev` | Run agent in dev mode with file watching |
 | `make docs` | Serve documentation locally with docsify |
 | `make proxy-build` | Build Go proxy binary |
 | `make proxy-test` | Run Go proxy tests |

@@ -323,7 +323,7 @@ The agent is designed to be resume-safe at every step:
 
 ## CI Integration
 
-The CI gate runs on every pull request to `main` (the `check-archived` job in `.github/workflows/ci.yml`) and is always on — it no longer depends on the `agent:archive` label:
+The CI gate runs on every pull request to `main` (the `check-archived` job in `.github/workflows/ci.yml`) and is always on:
 - The job fails whenever any active change exists in `openspec/changes/` (excluding `archive/` and `.gitkeep`)
 - This prevents out-of-order merges: a change must be archived before its PR can pass
 - The check enforces the workflow order

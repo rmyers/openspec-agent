@@ -43,8 +43,8 @@ start: ## Start the agent
 	npm start
 
 .PHONY: dev
-dev: ## Run TypeScript in watch mode
-	npm run dev
+dev: ## Run agent in dev mode with file watching
+	docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
 .PHONY: docs
 docs: ## Serve documentation locally with docsify

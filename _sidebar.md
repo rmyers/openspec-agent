@@ -1,4 +1,5 @@
 - [Home](/)
+- [Getting Started](/docs/getting-started.md)
 - [Usage](/docs/usage.md)
 - [Architecture](/docs/architecture.md)
 - [Flags](/docs/flags.md)
