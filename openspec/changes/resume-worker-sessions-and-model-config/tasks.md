@@ -2,7 +2,7 @@
 
 ## 1. Worker session resume
 
-- [ ] 1.1 Switch `Agent.createWorkerSession` from `SessionManager.create` to `SessionManager.continueRecent` so each delegation continues the issue's most recent persisted session (new session only when the issue directory has none); add a unit test in `src/test/` proving a second delegation for the same issue resumes the first session's history (e.g. a fact stated in the first worker prompt is observed in the second session's context) — verify with `npm run test`
+- [x] 1.1 Switch `Agent.createWorkerSession` from `SessionManager.create` to `SessionManager.continueRecent` so each delegation continues the issue's most recent persisted session (new session only when the issue directory has none); add a unit test in `src/test/` proving a second delegation for the same issue resumes the first session's history (e.g. a fact stated in the first worker prompt is observed in the second session's context) — verify with `npm run test`
 - [ ] 1.2 Update the `delegate_to_worker` tool description and the manager prompt's context wording per design D2: the worker may carry compacted prior-stage context; the task prompt states the new instruction and unprocessed maintainer feedback verbatim and includes other context only when not known to be carried; update or add the tests in `src/test/manager.test.ts` asserting the new wording — verify with `npm run test`
 
 ## 2. Snapshot body filtering
