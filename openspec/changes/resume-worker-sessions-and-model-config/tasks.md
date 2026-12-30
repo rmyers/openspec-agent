@@ -11,7 +11,7 @@
 
 ## 3. Model geometry configuration
 
-- [ ] 3.1 Add `modelContextWindow` / `modelMaxTokens` to `AgentConfig` and the config loader (`MODEL_CONTEXT_WINDOW` / `MODEL_MAX_TOKENS`, positive-integer parse, default 128000/8192 with a logged fallback on missing/malformed values) and apply both to every model registered in `createModelRuntime`; unit-test defaults, overrides, and malformed-value fallback — verify with `npm run test`
+- [x] 3.1 Add `modelContextWindow` / `modelMaxTokens` to `AgentConfig` and the config loader (`MODEL_CONTEXT_WINDOW` / `MODEL_MAX_TOKENS`, positive-integer parse, default 128000/8192 with a logged fallback on missing/malformed values) and apply both to every model registered in `createModelRuntime`; unit-test defaults, overrides, and malformed-value fallback — verify with `npm run test`
 
 ## 4. Documentation
 

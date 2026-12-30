@@ -9,7 +9,11 @@ import {
   getAgentDir,
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
-import { AgentConfig } from "./config.js";
+import {
+  AgentConfig,
+  DEFAULT_MODEL_CONTEXT_WINDOW,
+  DEFAULT_MODEL_MAX_TOKENS,
+} from "./config.js";
 import {
   effectiveWaitMs,
   isFeatureEnabled,
@@ -570,8 +574,11 @@ export class Agent {
         reasoning: false,
         input: ["text"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 128_000,
-        maxTokens: 8_192,
+        // Environment-configurable (MODEL_CONTEXT_WINDOW / MODEL_MAX_TOKENS)
+        // so the SDK's compaction and truncation track the real model.
+        contextWindow:
+          this.config.modelContextWindow ?? DEFAULT_MODEL_CONTEXT_WINDOW,
+        maxTokens: this.config.modelMaxTokens ?? DEFAULT_MODEL_MAX_TOKENS,
       })),
     });
     const model = this.requireModel(runtime, this.config.modelName as string);

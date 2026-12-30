@@ -1,6 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
 import { loadConfigFromEnv } from "../config-loader.js";
+import {
+  DEFAULT_MODEL_CONTEXT_WINDOW,
+  DEFAULT_MODEL_MAX_TOKENS,
+} from "../config.js";
 
 describe("loadConfigFromEnv", () => {
   it("should throw error when GITHUB_OWNER is missing", () => {
@@ -134,5 +138,73 @@ describe("loadConfigFromEnv", () => {
 
     assert.strictEqual(config.modelName, undefined);
     assert.strictEqual(config.smallModelName, undefined);
+  });
+
+  it("should default model geometry when the env vars are unset", () => {
+    const env = {
+      GITHUB_OWNER: "test",
+      GITHUB_REPO: "repo",
+      MAINTAINERS: "alice",
+    } as NodeJS.ProcessEnv;
+
+    const config = loadConfigFromEnv(env);
+
+    assert.strictEqual(config.modelContextWindow, DEFAULT_MODEL_CONTEXT_WINDOW);
+    assert.strictEqual(config.modelMaxTokens, DEFAULT_MODEL_MAX_TOKENS);
+  });
+
+  it("should parse MODEL_CONTEXT_WINDOW and MODEL_MAX_TOKENS overrides", () => {
+    const env = {
+      GITHUB_OWNER: "test",
+      GITHUB_REPO: "repo",
+      MAINTAINERS: "alice",
+      MODEL_CONTEXT_WINDOW: "32768",
+      MODEL_MAX_TOKENS: "4096",
+    } as NodeJS.ProcessEnv;
+
+    const config = loadConfigFromEnv(env);
+
+    assert.strictEqual(config.modelContextWindow, 32768);
+    assert.strictEqual(config.modelMaxTokens, 4096);
+  });
+
+  it("should fall back to defaults with a log line for malformed values", () => {
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (message: string) => {
+      warnings.push(message);
+    };
+    try {
+      for (const bad of ["abc", "0", "-5", "12.5", ""]) {
+        const env = {
+          GITHUB_OWNER: "test",
+          GITHUB_REPO: "repo",
+          MAINTAINERS: "alice",
+          MODEL_CONTEXT_WINDOW: bad,
+          MODEL_MAX_TOKENS: bad,
+        } as NodeJS.ProcessEnv;
+
+        const config = loadConfigFromEnv(env);
+
+        assert.strictEqual(
+          config.modelContextWindow,
+          DEFAULT_MODEL_CONTEXT_WINDOW,
+          `MODEL_CONTEXT_WINDOW="${bad}"`
+        );
+        assert.strictEqual(
+          config.modelMaxTokens,
+          DEFAULT_MODEL_MAX_TOKENS,
+          `MODEL_MAX_TOKENS="${bad}"`
+        );
+      }
+      assert.ok(
+        warnings.length === 8 &&
+          warnings.every((message) => /not a positive integer/.test(message)),
+        "each non-empty malformed value logs that it was ignored; " +
+          "the empty value falls back silently"
+      );
+    } finally {
+      console.warn = originalWarn;
+    }
   });
 });
