@@ -6,7 +6,7 @@
 
 ## 2. Typed-password login console
 
-- [ ] 2.1 Add a password login form to `dashboard/public/` (autocomplete disabled, password never placed in a URL) that posts to `/api/login` and only fetches and renders `/api/status` after a successful login; show a generic error on rejection; verify the console serves no status content before login
+- [x] 2.1 Add a password login form to `dashboard/public/` (autocomplete disabled, password never placed in a URL) that posts to `/api/login` and only fetches and renders `/api/status` after a successful login; show a generic error on rejection; verify the console serves no status content before login
 
 ## 3. Deployment wiring and documentation
 
