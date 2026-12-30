@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The application is built through OpenSpec changes: each change is a proposal, an implementation, and an archived record of how the app was built. Every version below corresponds to one or more OpenSpec changes, linked to their archived artifacts, and documentation sections cite the version in which a feature was introduced so it can be traced back here.
 
+## [2026.12.29]
+
+### Added
+
+- **Model geometry is environment-configurable** — `MODEL_CONTEXT_WINDOW` (default `128000`) and `MODEL_MAX_TOKENS` (default `8192`) set the context window and max output tokens registered with the Pi SDK for every model, so SDK compaction and tool-output truncation track the real model; a missing or malformed value falls back to the default with a logged warning — [change](openspec/changes/resume-worker-sessions-and-model-config/)
+
+### Changed
+
+- **Worker sessions resume the issue's persisted session** — each `delegate_to_worker` now continues the issue's most recent session in `.pi/sessions/<issue>/` instead of starting blank, so stage-boundary compaction actually feeds the next stage: later stages and review-loop reruns start from the prior stage's focused summary. The delegation contract follows: the manager's task prompt states the new instruction and unprocessed maintainer feedback verbatim and no longer restates issue content, branch conventions, or workflow instructions the worker already carries — [change](openspec/changes/resume-worker-sessions-and-model-config/)
+- **Manager snapshot limits untrusted comment bodies** — the snapshot includes a full issue-comment body only when memory shows the comment as unprocessed (id newer than `last-processed-issue-comment`); processed comments carry id, author, role, and timestamp only, with missing or unparseable memory records failing open. The decision is id-only and content-blind, shrinking the manager context and the untrusted payload handed to it each cycle — [change](openspec/changes/resume-worker-sessions-and-model-config/)
+
 ## [2026.12.19]
 
 ### Added

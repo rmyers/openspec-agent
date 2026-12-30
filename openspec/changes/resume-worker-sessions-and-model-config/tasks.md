@@ -15,7 +15,7 @@
 
 ## 4. Documentation
 
-- [ ] 4.1 Update `docs/architecture.md` (worker session lifecycle: resume + compaction now feeds the next stage; snapshot body policy), `docs/usage.md` (new env vars), and `CHANGELOG.md`; verify by re-reading the sections against the final implementation
+- [x] 4.1 Update `docs/architecture.md` (worker session lifecycle: resume + compaction now feeds the next stage; snapshot body policy), `docs/usage.md` (new env vars), and `CHANGELOG.md`; verify by re-reading the sections against the final implementation
 
 ## 5. Verification
 

@@ -56,6 +56,8 @@ SMALL_MODEL_NAME=claude-haiku-4-5
 | `GIT_AUTH_USERNAME` | No | `openspec-agent` | Username for git Basic auth (*proxy only; ignored by GitHub for PATs) |
 | `MODEL_NAME` | Yes | - | Model ID served by the LLM endpoint (used by worker Pi SDK sessions) |
 | `SMALL_MODEL_NAME` | No | - | Smaller model used by the manager session; falls back to `MODEL_NAME` when unset |
+| `MODEL_CONTEXT_WINDOW` | No | `128000` | Context window registered with the Pi SDK for every model (set to your model's real window so SDK compaction triggers on time) |
+| `MODEL_MAX_TOKENS` | No | `8192` | Maximum output tokens registered with the Pi SDK for every model |
 
 *Required for proxy container, not for agent container.
 
@@ -67,6 +69,13 @@ The agent reads two model variables from the environment:
 - `SMALL_MODEL_NAME` — optional. The model used by the **manager session**, which owns the workflow decision loop (reading shared memory, deciding what work each issue needs, delegating to workers). When unset, the manager falls back to `MODEL_NAME`.
 
 Sessions register a single `openspec-proxy` provider pointing at `${PROXY_URL}/v1` with a placeholder API key; the proxy replaces it with the real `LLM_API_KEY`, so no LLM secret enters the agent container. Both models are registered on that provider: worker sessions select `MODEL_NAME`, the manager session selects `SMALL_MODEL_NAME` (or `MODEL_NAME` when the small model is not configured).
+
+Two optional variables set the model geometry registered with the SDK for every model:
+
+- `MODEL_CONTEXT_WINDOW` — defaults to `128000`. Set it to the context window of the model you actually run (for example `32768` for a smaller model) so the SDK's own compaction and truncation track reality instead of an optimistic default.
+- `MODEL_MAX_TOKENS` — defaults to `8192`. The maximum output tokens per model response.
+
+Both accept only positive integers; a missing or malformed value falls back to the default and logs that it was ignored, so a typo never fails startup.
 
 ## GitHub Setup
 
