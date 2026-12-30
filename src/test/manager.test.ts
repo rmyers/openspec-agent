@@ -83,6 +83,35 @@ async function runDelegate(
 }
 
 describe("delegate_to_worker tool", () => {
+  it("describes the worker as continuing the issue's persisted session", () => {
+    const tool = createDelegateTool(stubDeps(null));
+    const taskDescription = String(
+      (tool.parameters.properties.task as { description?: string })
+        .description
+    );
+    assert.match(taskDescription, /continues the issue's own persisted session/);
+    assert.match(
+      taskDescription,
+      /compacted\s+context from earlier stages/,
+      "the manager must know the worker may carry prior-stage context"
+    );
+    assert.match(
+      taskDescription,
+      /unprocessed maintainer feedback verbatim/,
+      "verbatim feedback inclusion stays mandatory"
+    );
+    assert.match(
+      taskDescription,
+      /not known to be carried/i,
+      "other context is included only when not known to be carried"
+    );
+    assert.doesNotMatch(
+      taskDescription,
+      /no memory of previous cycles/i,
+      "the blank-start assumption is gone"
+    );
+    assert.match(tool.description, /continuing the issue's own persisted session/);
+  });
   it("runs the worker session and returns its final message", async () => {
     const session = stubSession({ finalText: "proposal created" });
     const result = await runDelegate(stubDeps(session), {

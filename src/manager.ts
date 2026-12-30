@@ -36,9 +36,15 @@ const delegateParams = Type.Object({
   }),
   task: Type.String({
     description:
-      "Complete task prompt for the worker. The worker has no memory of " +
-      "previous cycles, so include every piece of context it needs: issue " +
-      "content, branch conventions, and workflow instructions.",
+      "Complete task prompt for the worker. The worker continues the " +
+      "issue's own persisted session, so it may already carry compacted " +
+      "context from earlier stages of this issue (proposal content, " +
+      "completed tasks, branch and PR state). State the new instruction " +
+      "and any unprocessed maintainer feedback verbatim, and include any " +
+      "other context only when it is not known to be carried — for example " +
+      "the issue content for a first delegation, or when memory notes the " +
+      "session state was lost. Do not restate branch conventions or " +
+      "workflow instructions: the worker's own rules carry them.",
   }),
   phase: Type.Optional(
     Type.Union([
@@ -63,7 +69,9 @@ export function createDelegateTool(
     description:
       "Delegate a task to a per-issue worker session and wait for its " +
       "result. The worker runs in the repository with full tooling (git, " +
-      "gh, openspec skills) on the main model. Returns the worker's final " +
+      "gh, openspec skills) on the main model, continuing the issue's own " +
+      "persisted session so it carries compacted context from earlier " +
+      "stages of this issue. Returns the worker's final " +
       "assistant message, or an error string if the worker failed. Refuses " +
       "to run for issues whose PR state shows the workflow is waiting on " +
       "the maintainer — a draft PR with no unprocessed maintainer input, or " +
