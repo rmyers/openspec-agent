@@ -54,4 +54,6 @@ password before seeing any agent state.
 
 ## Approval
 
-- status: proposed
+- status: accepted
+- accepted-by: rmyers
+- date: 2026-12-30
