@@ -1,4 +1,38 @@
-import { AgentConfig } from "./config.js";
+import {
+  AgentConfig,
+  DEFAULT_MODEL_CONTEXT_WINDOW,
+  DEFAULT_MODEL_MAX_TOKENS,
+} from "./config.js";
+
+// parsePositiveIntEnv parses an optional environment variable as a positive
+// integer. Unset values silently use the fallback; present but malformed or
+// non-positive values log that they were ignored and also use the fallback,
+// so a typo never fails startup. Kept pure (aside from logging) so it can be
+// unit-tested.
+export function parsePositiveIntEnv(
+  value: string | undefined,
+  name: string,
+  fallback: number
+): number {
+  if (value === undefined || value.trim() === "") {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    console.warn(
+      `${name}="${value}" is not a positive integer; ignoring and using default ${fallback}`
+    );
+    return fallback;
+  }
+  const parsed = Number(trimmed);
+  if (parsed <= 0) {
+    console.warn(
+      `${name}="${value}" is not a positive integer; ignoring and using default ${fallback}`
+    );
+    return fallback;
+  }
+  return parsed;
+}
 
 export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
   const githubOwner = env.GITHUB_OWNER;
@@ -29,6 +63,17 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
   const modelName = env.MODEL_NAME || undefined;
   const smallModelName = env.SMALL_MODEL_NAME || undefined;
 
+  const modelContextWindow = parsePositiveIntEnv(
+    env.MODEL_CONTEXT_WINDOW,
+    "MODEL_CONTEXT_WINDOW",
+    DEFAULT_MODEL_CONTEXT_WINDOW
+  );
+  const modelMaxTokens = parsePositiveIntEnv(
+    env.MODEL_MAX_TOKENS,
+    "MODEL_MAX_TOKENS",
+    DEFAULT_MODEL_MAX_TOKENS
+  );
+
   return {
     repoPath,
     githubOwner,
@@ -39,5 +84,7 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
     proxyUrl,
     modelName,
     smallModelName,
+    modelContextWindow,
+    modelMaxTokens,
   };
 }

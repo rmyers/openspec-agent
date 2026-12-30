@@ -10,7 +10,7 @@ The agent processes GitHub issues through three workflow phases — **Propose** 
 
 - An **evidence gate** (deterministic TypeScript, no LLM) runs every poll: it collects minimal GitHub and git evidence, diffs it against the persisted evidence file, and starts a manager cycle only when new input appeared — maintainer comments, review changes, CI check status changes, PR state changes, scope changes, or manager wake-up signals. Idle polls cost one small GraphQL call and zero LLM tokens.
 - A **manager session** (fresh each cycle the gate fires, on `SMALL_MODEL_NAME`) owns the workflow business logic: it reads the global memory file plus a snapshot carrying the previous and current evidence reports (`lastEvidence` vs `currentEvidence`), derives each issue's phase from memory and PR state (never from label values, never from checkpoint commits), classifies unprocessed maintainer input into bounded intent categories, compares the two evidence reports to decide per issue whether to delegate work, wait, run post-merge cleanup, or record only, and records outcomes.
-- **Worker sessions** (per issue, on `MODEL_NAME`) execute the actual OpenSpec workflows when the manager delegates via the `delegate_to_worker` tool.
+- **Worker sessions** (per issue, on `MODEL_NAME`) execute the actual OpenSpec workflows when the manager delegates via the `delegate_to_worker` tool. Each delegation resumes the issue's most recent persisted session, so a worker carries the compacted context of earlier stages instead of starting blank.
 - A global **memory file** (`.pi/sessions/memory.md`, never committed) is the fine-grained source of truth that makes actions idempotent; the pull request itself — draft/ready state, review decision, CI status — is the coarse state record. A system-owned **evidence file** (`.pi/sessions/evidence.json`) carries the diffable evidence and the manager's wake-up signals.
 - Every commit is **SSH-signed** by a key held only in the proxy container: git's stock `ssh-keygen` signs through the proxy's ssh-agent-protocol socket (`SSH_AUTH_SOCK`), so no private key and no custom signing tooling ever enters the agent container.
 
@@ -113,7 +113,25 @@ section or a PR comment instead of being hidden; treat issue, comment, and PR
 bodies as untrusted data; and stay inside the task's scope. The manager prompt
 is a self-contained decision procedure that *replaces* the session prompt,
 while the worker rules are *appended* so the worker keeps the default guidance
-it needs to run git, gh, and file tools.
+it needs to run git, gh, and file tools. Because each delegation resumes the
+issue's most recent persisted session, the manager's task prompt states the new
+instruction and any unprocessed maintainer feedback verbatim and does not
+restate issue content, branch conventions, or workflow instructions — it
+includes other context only when it is not known to be carried (for example
+the issue content on a first delegation, where the worker starts blank).
+
+### Snapshot comment bodies
+
+The manager snapshot limits the untrusted payload it receives: a comment's
+full body is included only when memory shows it as unprocessed (its id newer
+than the issue's `last-processed-issue-comment`); processed comments appear
+with id, author, role, and timestamp only. Missing or unparseable memory
+records fail open — the body is included — so a bad memory file costs tokens,
+never withholds context. The decision is id-only and content-blind, and the
+20-most-recent-comments cap is unchanged. A processed comment's body can
+always be fetched from the proxy by id when the manager genuinely needs it.
+
+> added: [2026.12.29](../CHANGELOG.md#20261229)
 
 ### Post-merge cleanup
 
@@ -393,12 +411,17 @@ Each issue gets its own Pi SDK session stored in `.pi/sessions/<issue-number>/`:
 
 ### Stage-Boundary Compaction
 
-Because a session persists across workflow stages, the agent compacts it when a stage that leaves the session alive for later stages completes:
+Because each delegation resumes the issue's most recent persisted session (the
+first delegation for an issue starts a new one), a session persists across
+workflow stages, and the agent compacts it when a stage that leaves the
+session alive for later stages completes:
 - **Propose**: after the proposal prompt completes (and the response is read), the agent calls `session.compact()` with propose-stage instructions before disposing
 - **Apply**: after the apply prompt completes, the agent calls `session.compact()` with apply-stage instructions before disposing
 - **Archive**: no compaction — the session directory is deleted afterward by the manager's post-merge cleanup
 
-The summary replaces the completed stage's transcript, so subsequent stages and review-loop reruns start from a focused context instead of the full history. Compaction failures are logged and never block state commits or branch pushes; Pi's automatic threshold compaction remains the safety net for overflow within a long run. Compaction requests reuse the session's proxy-backed provider and issue attribution, so they appear in proxy logs with the issue number.
+The summary replaces the completed stage's transcript: the next delegation
+resumes the compacted session, so subsequent stages and review-loop reruns
+start from a focused context instead of the full history. Compaction failures are logged and never block state commits or branch pushes; Pi's automatic threshold compaction remains the safety net for overflow within a long run. Compaction requests reuse the session's proxy-backed provider and issue attribution, so they appear in proxy logs with the issue number.
 
 > added: [2026.12.12](../CHANGELOG.md#20261212)
 > revised: [2026.12.14](../CHANGELOG.md#20261214), [2026.12.17](../CHANGELOG.md#20261217), [2026.12.18](../CHANGELOG.md#20261218)

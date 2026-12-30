@@ -22,6 +22,7 @@ export interface LlmRequest {
   model: string;
   systemPrompt: string;
   userPrompt: string;
+  userPrompts?: string[];
   messageRoles: string[];
   stream?: unknown;
   bodyKeys?: string[];
@@ -211,6 +212,9 @@ function handleLlm(res: ServerResponse, body: string): void {
     model,
     systemPrompt: stringifyContent(systemMessage?.content),
     userPrompt: stringifyContent(lastUser?.content),
+    userPrompts: userMessages.map((message) =>
+      stringifyContent(message.content)
+    ),
     stream: parsed.stream,
     bodyKeys: Object.keys(parsed),
     messageRoles: messages.map((message) => {

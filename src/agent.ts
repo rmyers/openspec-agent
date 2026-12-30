@@ -9,7 +9,11 @@ import {
   getAgentDir,
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
-import { AgentConfig } from "./config.js";
+import {
+  AgentConfig,
+  DEFAULT_MODEL_CONTEXT_WINDOW,
+  DEFAULT_MODEL_MAX_TOKENS,
+} from "./config.js";
 import {
   effectiveWaitMs,
   isFeatureEnabled,
@@ -414,12 +418,19 @@ export class Agent {
   // createWorkerSession builds the per-issue worker session the manager
   // delegates to: main model, persistent session directory, issue attribution
   // on provider requests, and the worker system prompt carrying the hard rules.
+  // The session continues the issue's most recent persisted session
+  // (SessionManager.continueRecent), so later stages and review-loop reruns
+  // start from the prior stage's compacted context; an issue with no persisted
+  // session starts a new one.
   private async createWorkerSession(issueNumber: number): Promise<WorkerSession> {
     const sessionDir = join(this.config.sessionsDir, String(issueNumber));
     if (!existsSync(sessionDir)) {
       mkdirSync(sessionDir, { recursive: true });
     }
-    const sessionManager = SessionManager.create(this.config.repoPath, sessionDir);
+    const sessionManager = SessionManager.continueRecent(
+      this.config.repoPath,
+      sessionDir
+    );
     const { runtime, model } = await this.createModelRuntime();
     const resourceLoader = await this.createWorkerResourceLoader(issueNumber);
     const { session } = await createAgentSession({
@@ -563,8 +574,11 @@ export class Agent {
         reasoning: false,
         input: ["text"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 128_000,
-        maxTokens: 8_192,
+        // Environment-configurable (MODEL_CONTEXT_WINDOW / MODEL_MAX_TOKENS)
+        // so the SDK's compaction and truncation track the real model.
+        contextWindow:
+          this.config.modelContextWindow ?? DEFAULT_MODEL_CONTEXT_WINDOW,
+        maxTokens: this.config.modelMaxTokens ?? DEFAULT_MODEL_MAX_TOKENS,
       })),
     });
     const model = this.requireModel(runtime, this.config.modelName as string);

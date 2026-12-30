@@ -22,6 +22,13 @@ export interface LlmRequest {
   model: string;
   systemPrompt: string;
   userPrompt: string;
+  // Roles of every message in the request, in order (tool calls annotated),
+  // so tests can assert on carried session history shape.
+  messageRoles?: string[];
+  // Content of every user message in the request, in order — the last entry
+  // equals userPrompt. Lets tests observe carried session history (a resumed
+  // session re-sends prior user messages) rather than only the newest prompt.
+  userPrompts?: string[];
 }
 
 export interface FakePullRequestComment {

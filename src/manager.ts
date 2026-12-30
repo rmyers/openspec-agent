@@ -36,9 +36,15 @@ const delegateParams = Type.Object({
   }),
   task: Type.String({
     description:
-      "Complete task prompt for the worker. The worker has no memory of " +
-      "previous cycles, so include every piece of context it needs: issue " +
-      "content, branch conventions, and workflow instructions.",
+      "Complete task prompt for the worker. The worker continues the " +
+      "issue's own persisted session, so it may already carry compacted " +
+      "context from earlier stages of this issue (proposal content, " +
+      "completed tasks, branch and PR state). State the new instruction " +
+      "and any unprocessed maintainer feedback verbatim, and include any " +
+      "other context only when it is not known to be carried — for example " +
+      "the issue content for a first delegation, or when memory notes the " +
+      "session state was lost. Do not restate branch conventions or " +
+      "workflow instructions: the worker's own rules carry them.",
   }),
   phase: Type.Optional(
     Type.Union([
@@ -63,7 +69,9 @@ export function createDelegateTool(
     description:
       "Delegate a task to a per-issue worker session and wait for its " +
       "result. The worker runs in the repository with full tooling (git, " +
-      "gh, openspec skills) on the main model. Returns the worker's final " +
+      "gh, openspec skills) on the main model, continuing the issue's own " +
+      "persisted session so it carries compacted context from earlier " +
+      "stages of this issue. Returns the worker's final " +
       "assistant message, or an error string if the worker failed. Refuses " +
       "to run for issues whose PR state shows the workflow is waiting on " +
       "the maintainer — a draft PR with no unprocessed maintainer input, or " +
@@ -148,7 +156,9 @@ export interface SnapshotComment {
   author: string;
   role: CommentRole;
   createdAt: string;
-  body: string;
+  // Omitted when memory shows the comment already processed: the snapshot
+  // then carries identifier, author, role, and timestamp only.
+  body?: string;
 }
 
 // SnapshotPR carries the pull request state the manager needs to derive the
@@ -249,10 +259,59 @@ export function classifyCommentRole(
   return "other";
 }
 
+// lastProcessedIssueCommentId extracts the newest issue-comment id the
+// manager has already processed for an issue, from the memory file's
+// `## issue-<number>` section and its `last-processed-issue-comment` field.
+// It returns a number only when the field holds a pure positive integer
+// (a GitHub comment id); `none`, a timestamp, a missing section, or any
+// other unparseable value returns null, so callers fail open and include
+// bodies. The decision is id-only and content-blind: comment text is never
+// read. Kept pure so it can be unit-tested.
+export function lastProcessedIssueCommentId(
+  memory: string | null,
+  issueNumber: number
+): number | null {
+  if (!memory) {
+    return null;
+  }
+  // The issue's section runs from its `## issue-<number>` heading to the
+  // next level-2 heading; scan it line by line for the field.
+  const lines = memory.split("\n");
+  let inSection = false;
+  for (const line of lines) {
+    if (line.startsWith("## ")) {
+      if (inSection) {
+        break;
+      }
+      inSection = line.trim() === `## issue-${issueNumber}`;
+      continue;
+    }
+    if (!inSection) {
+      continue;
+    }
+    const fieldMatch = /^[-*]\s*last-processed-issue-comment:\s*(.*)$/.exec(
+      line
+    );
+    if (!fieldMatch) {
+      continue;
+    }
+    const value = fieldMatch[1].trim();
+    if (!/^\d+$/.test(value)) {
+      return null;
+    }
+    const id = Number(value);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+  return null;
+}
+
 // buildSnapshot renders the per-cycle state the manager evaluates: open
 // agent-labeled issues with their most recent comments (capped), each comment
-// classified by author role, plus the current memory file contents. Kept pure
-// so it can be unit-tested without GitHub or the SDK.
+// classified by author role, plus the current memory file contents. Comment
+// bodies are limited to comments memory shows as unprocessed — a comment
+// whose id does not exceed the issue's `last-processed-issue-comment` carries
+// no body, and an unparseable or missing record includes bodies (fail open).
+// Kept pure so it can be unit-tested without GitHub or the SDK.
 export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
   const { issues, maintainers, agentLogin } = input;
   const snapshotIssues: SnapshotIssue[] = [];
@@ -262,6 +321,10 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
     }
     const comments = issue.comments.slice(-MAX_SNAPSHOT_COMMENTS);
     const evidenceIssue = input.evidence?.issues[String(issue.number)];
+    const processedId = lastProcessedIssueCommentId(
+      input.memory,
+      issue.number
+    );
     snapshotIssues.push({
       number: issue.number,
       title: issue.title,
@@ -272,7 +335,11 @@ export function buildSnapshot(input: SnapshotInput): ManagerSnapshot {
         author: comment.author,
         role: classifyCommentRole(comment.author, maintainers, agentLogin),
         createdAt: comment.createdAt,
-        body: comment.body,
+        // Withhold bodies memory shows as already processed; fail open to
+        // including them when nothing is known to be processed.
+        ...(processedId === null || comment.id > processedId
+          ? { body: comment.body }
+          : {}),
       })),
       commentCount: issue.comments.length,
       branchState: input.branchStates?.[issue.number] ?? { exists: false },
@@ -515,6 +582,10 @@ Start by diffing \`lastEvidence\` against \`currentEvidence\` (see Evidence comp
 4. If there is unprocessed maintainer input or owed work (failing checks, an unfinished retry): classify the intent, acknowledge the triggering input with a \`:eyes:\` reaction (see Acknowledging picked-up work with reactions), then delegate the single appropriate task with delegate_to_worker and wait for the worker to report back. Then record the outcome in the memory file and include it in your report. Only then handle the next issue or task. Memory \`pending\` only ever means agent-side work you still owe (a failed worker task, an unfinished retry, an apply intent awaiting a proposal); maintainer-side steps — review, approval — are never pending work and never justify delegation. If delegate_to_worker refuses a delegation, the refusal is final for this cycle: do not retry it or rephrase it. Record the waiting state in memory and take no action for that issue.
 5. If the work is done and there is no new unprocessed maintainer input: take NO action for that issue. Do not re-post comments, do not re-delegate. This holds even when memory is missing, stale, or ambiguous: for example, an open draft PR carrying the proposal with no maintainer comments newer than the proposal means the proposal is posted and the issue waits for the maintainer — no action, regardless of what memory says.
 6. When done, ensure the memory file reflects everything you did: phases, processed comment ids, review decisions, pending work, and errors. If the cycle produced no new facts — no delegation, no processed comments, no phase change, no error — make no memory edits; entries that are already accurate stay as they are.
+
+## Snapshot comment bodies
+- The snapshot carries the full body of an issue comment only when memory shows it as unprocessed (its id is newer than the entry's \`last-processed-issue-comment\`). Processed comments appear with id, author, role, and timestamp only — no body. When memory is missing or unparseable, bodies are included, so never assume a missing body means the comment was processed.
+- If you need the body of a processed issue comment, fetch it: \`gh api ${proxyUrl}/repos/${githubOwner}/${githubRepo}/issues/<n>/comments -H "X-Issue-Number: <n>"\` and select by id.
 
 ## PR interaction rules
 - During apply, the interaction channel is the pull request. Issue comments during apply are classified and recorded but do not drive phase transitions; PR state does.
