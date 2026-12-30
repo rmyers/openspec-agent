@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The application is built through OpenSpec changes: each change is a proposal, an implementation, and an archived record of how the app was built. Every version below corresponds to one or more OpenSpec changes, linked to their archived artifacts, and documentation sections cite the version in which a feature was introduced so it can be traced back here.
 
+## [2026.12.30]
+
+### Added
+
+- **Dashboard password authentication** — the status dashboard now requires a typed password (from `DASHBOARD_PASSWORD` environment variable) before serving the console or status API; password verification uses timing-safe comparison; the server issues an HttpOnly session cookie on successful login; the dashboard fails closed (503 on every route) when no password is configured, ensuring misconfigured deploys never silently expose agent state — [change](openspec/changes/dashboard-password-auth/)
+
 ## [2026.12.29]
 
 ### Added

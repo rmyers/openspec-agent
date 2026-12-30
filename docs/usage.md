@@ -266,7 +266,11 @@ docker compose up -d dashboard
 ```
 
 Then open `http://localhost:3001` (the port comes from `DASHBOARD_PORT`,
-default 3001). The page renders four things, all sourced from the agent's
+default 3001). The dashboard requires password authentication: you must enter the configured `DASHBOARD_PASSWORD` before seeing any agent state. The password is set in your `.env` file and passed to the dashboard container via `docker-compose.yml`.
+
+**Fail-closed behavior**: if `DASHBOARD_PASSWORD` is missing or empty, the dashboard serves nothing (503 on every route) instead of running open. This ensures a misconfigured deploy never silently exposes agent state.
+
+After successful login, the page renders four things, all sourced from the agent's
 session state files via `GET /api/status`:
 
 - **Last poll time** — when the agent last rewrote its evidence file

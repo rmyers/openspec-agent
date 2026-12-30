@@ -10,7 +10,7 @@
 
 ## 3. Deployment wiring and documentation
 
-- [ ] 3.1 Pass `DASHBOARD_PASSWORD` through the `dashboard` service in `docker-compose.yml`; update `docs/architecture.md` (status dashboard section) and `docs/usage.md` (viewing the dashboard) to describe the password gate and fail-closed behavior; update `CHANGELOG.md`
+- [x] 3.1 Pass `DASHBOARD_PASSWORD` through the `dashboard` service in `docker-compose.yml`; update `docs/architecture.md` (status dashboard section) and `docs/usage.md` (viewing the dashboard) to describe the password gate and fail-closed behavior; update `CHANGELOG.md`
 
 ## 4. Verification
 

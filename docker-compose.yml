@@ -42,6 +42,7 @@ services:
       - SESSIONS_DIR=/app/.pi/sessions
       - POLL_INTERVAL=${POLL_INTERVAL:-60000}
       - DASHBOARD_PORT=3001
+      - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD}
     ports:
       # Host-to-container mapping for the express server (DASHBOARD_PORT).
       - "3001:3001"
