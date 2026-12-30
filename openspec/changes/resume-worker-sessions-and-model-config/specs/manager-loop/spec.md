@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Snapshot limits untrusted comment bodies
-The manager snapshot SHALL include the full body of a comment only when memory shows the comment as unprocessed (its id is newer than the issue's recorded `last-processed-issue-comment`, or the memory entry is missing so nothing is known to be processed). Processed comments SHALL appear with identifier, author, role, and timestamp only — no body. The existing most-recent-comments cap still applies to the ids carried. This filtering SHALL be computed mechanically from memory's recorded identifiers and comment ids; it SHALL NOT interpret comment content.
+The manager snapshot SHALL include a comment's full body only when memory shows the comment as unprocessed, and SHALL otherwise carry the comment with identifier, author, role, and timestamp only. The existing most-recent-comments cap still applies. The decision SHALL be computed mechanically from memory's recorded identifiers and comment ids, never from comment content.
 
 #### Scenario: Processed comment body withheld
 - **GIVEN** memory records `last-processed-issue-comment` at comment id 100 for issue 42

@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Delegation tool runs worker sessions
-The agent SHALL provide the manager session a delegation tool that runs a per-issue worker session with the delegated task prompt and returns the worker's result or failure to the manager. Because the worker session carries the issue's prior-stage context (see Worker sessions resume the issue's persisted session), the manager's task prompt SHALL state the new instruction and any unprocessed maintainer feedback verbatim and SHALL NOT restate issue content, branch conventions, or workflow instructions the worker already carries or is given by its own system prompt.
+The agent SHALL provide the manager session a delegation tool that runs a per-issue worker session with the delegated task prompt and returns the worker's result or failure to the manager. The manager's task prompt SHALL state the new instruction and any unprocessed maintainer feedback verbatim, and SHALL NOT restate issue content, branch conventions, or workflow instructions the worker carries from its continued session or its own system prompt.
 
 #### Scenario: Delegation creates and runs a worker
 - **WHEN** the manager invokes the delegation tool for issue 42 with a task prompt
