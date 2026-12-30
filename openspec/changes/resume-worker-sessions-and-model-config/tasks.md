@@ -19,7 +19,7 @@
 
 ## 5. Verification
 
-- [ ] 5.1 Run `npm run lint && npm run typecheck && npm test` and `openspec validate resume-worker-sessions-and-model-config --strict`; verify all pass
+- [x] 5.1 Run `npm run lint && npm run typecheck && npm test` and `openspec validate resume-worker-sessions-and-model-config --strict`; verify all pass
 
 ## Workflow follow-up
 
