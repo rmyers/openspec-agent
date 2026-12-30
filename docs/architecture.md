@@ -186,6 +186,14 @@ participates in the polling loop. The docsify CLI (used for the docs via
 data layer, cannot read the session state files, and would put the dashboard
 inside the agent container, sharing its lifecycle and filesystem access.
 
+### Password authentication
+
+The dashboard requires password authentication before serving any content. The expected password is read from the `DASHBOARD_PASSWORD` environment variable (wired through `docker-compose.yml`). Every route — the static console, `GET /api/status`, and the login endpoint — is gated so that unauthenticated requests receive no agent state.
+
+Password verification uses a timing-safe comparison (`crypto.timingSafeEqual`) to prevent timing attacks. The password is never logged, never placed in a URL, and never returned by any endpoint. On successful login, the server issues an HttpOnly session cookie; the status view only loads after successful login.
+
+**Fail-closed when unconfigured**: if `DASHBOARD_PASSWORD` is missing or empty, the dashboard serves nothing (503 on every route) instead of running open — a misconfigured deploy must not silently expose agent state.
+
 ### Status contract
 
 The server exposes one JSON endpoint, `GET /api/status`, aggregating the state

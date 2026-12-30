@@ -1,13 +1,23 @@
 // Vanilla-JS client for the read-only status API. No dependencies, no build
 // step: it polls /api/status and renders the agent's session state.
 const STATUS_URL = "api/status";
+const LOGIN_URL = "api/login";
 const REFRESH_INTERVAL_MS = 5000;
+
+const loginSection = document.getElementById("login-section");
+const statusSection = document.getElementById("status-section");
+const loginForm = document.getElementById("login-form");
+const passwordInput = document.getElementById("password-input");
+const loginError = document.getElementById("login-error");
 
 const lastPollTimeEl = document.getElementById("last-poll-time");
 const pollIntervalEl = document.getElementById("poll-interval");
 const activeIssuesEl = document.getElementById("active-issues");
 const recentActivityEl = document.getElementById("recent-activity");
 const footerEl = document.getElementById("footer");
+
+let refreshIntervalId = null;
+let isAuthenticated = false;
 
 function formatTime(iso) {
   if (!iso) {
@@ -157,6 +167,9 @@ function renderError(message) {
 }
 
 async function refresh() {
+  if (!isAuthenticated) {
+    return;
+  }
   try {
     const response = await fetch(STATUS_URL, { cache: "no-store" });
     if (!response.ok) {
@@ -170,5 +183,51 @@ async function refresh() {
   }
 }
 
-refresh();
-setInterval(refresh, REFRESH_INTERVAL_MS);
+async function handleLogin(event) {
+  event.preventDefault();
+  
+  const password = passwordInput.value;
+  if (!password) {
+    loginError.textContent = "Please enter a password.";
+    loginError.style.display = "block";
+    return;
+  }
+
+  try {
+    const response = await fetch(LOGIN_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ password }),
+    });
+
+    if (response.ok) {
+      // Login successful
+      isAuthenticated = true;
+      loginSection.style.display = "none";
+      statusSection.style.display = "block";
+      passwordInput.value = ""; // Clear password from input
+      loginError.style.display = "none";
+      
+      // Start refreshing status
+      refresh();
+      refreshIntervalId = setInterval(refresh, REFRESH_INTERVAL_MS);
+    } else {
+      // Login failed
+      loginError.textContent = "Invalid password. Please try again.";
+      loginError.style.display = "block";
+      passwordInput.value = ""; // Clear password from input
+    }
+  } catch (error) {
+    loginError.textContent = "Unable to connect to the server. Please try again.";
+    loginError.style.display = "block";
+  }
+}
+
+// Initialize: show login form
+loginSection.style.display = "block";
+statusSection.style.display = "none";
+
+// Attach login form handler
+loginForm.addEventListener("submit", handleLogin);
