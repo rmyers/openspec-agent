@@ -7,7 +7,7 @@
 
 ## 2. Snapshot body filtering
 
-- [ ] 2.1 Add the pure `lastProcessedIssueCommentId(memory, issueNumber)` parser (id-only; `none`, timestamps, missing section, or unparseable values return null) and make `buildSnapshot` include a comment body only when its id exceeds that value, keeping the 20-comment cap and guard truncation check unchanged; unit-test the spec scenarios: processed bodies withheld, missing memory exposes bodies, unparseable value fails open, and no content is read for the decision — verify with `npm run test`
+- [x] 2.1 Add the pure `lastProcessedIssueCommentId(memory, issueNumber)` parser (id-only; `none`, timestamps, missing section, or unparseable values return null) and make `buildSnapshot` include a comment body only when its id exceeds that value, keeping the 20-comment cap and guard truncation check unchanged; unit-test the spec scenarios: processed bodies withheld, missing memory exposes bodies, unparseable value fails open, and no content is read for the decision — verify with `npm run test`
 
 ## 3. Model geometry configuration
 
