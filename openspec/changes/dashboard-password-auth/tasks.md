@@ -14,7 +14,7 @@
 
 ## 4. Verification
 
-- [ ] 4.1 Run the dashboard unit tests, `npm run lint && npm run typecheck && npm test`, and `openspec validate dashboard-password-auth --strict`; verify all pass
+- [x] 4.1 Run the dashboard unit tests, `npm run lint && npm run typecheck && npm test`, and `openspec validate dashboard-password-auth --strict`; verify all pass
 
 ## Workflow follow-up
 
