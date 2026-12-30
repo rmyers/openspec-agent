@@ -269,3 +269,20 @@ The manager SHALL compare `lastEvidence` against `currentEvidence` to decide eve
 #### Scenario: Merged PR triggers manager cleanup
 - **WHEN** the evidence comparison shows the PR for issue #42 was merged — the issue may have dropped out of the open-issue scope, which the `mergedBranches` records cover
 - **THEN** the manager decides issue #42 needs cleanup and deletes its local branch and session directory
+
+### Requirement: Snapshot limits untrusted comment bodies
+The manager snapshot SHALL include a comment's full body only when memory shows the comment as unprocessed, and SHALL otherwise carry the comment with identifier, author, role, and timestamp only. The existing most-recent-comments cap still applies. The decision SHALL be computed mechanically from memory's recorded identifiers and comment ids, never from comment content.
+
+#### Scenario: Processed comment body withheld
+- **GIVEN** memory records `last-processed-issue-comment` at comment id 100 for issue 42
+- **WHEN** the snapshot for issue 42 is built and the issue has comments 90, 100, and 110
+- **THEN** comments 90 and 100 carry id, author, role, and timestamp without body, and comment 110 carries its full body
+
+#### Scenario: Missing memory exposes bodies
+- **GIVEN** issue 42 has no memory entry
+- **WHEN** the snapshot for issue 42 is built
+- **THEN** the most recent comments carry their full bodies, because no comment is known to be processed
+
+#### Scenario: Filtering never reads content
+- **WHEN** the snapshot is built
+- **THEN** which comments carry bodies is decided solely from memory's recorded identifiers and comment ids, never from comment text
