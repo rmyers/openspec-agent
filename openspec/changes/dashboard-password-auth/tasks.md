@@ -2,7 +2,7 @@
 
 ## 1. Server-side password gate
 
-- [ ] 1.1 Add `DASHBOARD_PASSWORD` handling to `dashboard/server.js`: read the expected password from the environment, compare with a timing-safe comparison, and fail closed (503 on every route) when it is missing or empty; add a `POST /api/login` endpoint that verifies a typed password and issues an HttpOnly session cookie, plus an auth middleware that gates the static console and `GET /api/status`; verify with node:test unit tests covering correct password, wrong password, missing-password fail-closed, and gated routes
+- [x] 1.1 Add `DASHBOARD_PASSWORD` handling to `dashboard/server.js`: read the expected password from the environment, compare with a timing-safe comparison, and fail closed (503 on every route) when it is missing or empty; add a `POST /api/login` endpoint that verifies a typed password and issues an HttpOnly session cookie, plus an auth middleware that gates the static console and `GET /api/status`; verify with node:test unit tests covering correct password, wrong password, missing-password fail-closed, and gated routes
 
 ## 2. Typed-password login console
 
