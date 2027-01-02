@@ -4,7 +4,7 @@
 
 ### Requirement: Webhook intake via smee-client
 The agent SHALL support receiving GitHub webhook events in real time through
-an smee-client listener configured from the repo-root `flags.json` config
+an smee-client listener configured from the repo-root `openspec-agent.json` config
 file (`webhook.smeeUrl`). The listener SHALL process only the event types the
 agent needs (issue and comment activity on the configured repository) and
 SHALL ignore all other deliveries. When the webhook section is absent or
@@ -12,7 +12,7 @@ incomplete in the config file, the listener SHALL NOT start and the agent
 SHALL operate on polling alone.
 
 #### Scenario: Listener starts when configured
-- **GIVEN** the repo-root `flags.json` configures `webhook.smeeUrl` and
+- **GIVEN** the repo-root `openspec-agent.json` configures `webhook.smeeUrl` and
   `webhook.webhookSecret` and the `webhook` feature flag is on
 - **WHEN** the agent starts
 - **THEN** the smee-client listener connects and begins accepting deliveries
@@ -31,7 +31,7 @@ SHALL operate on polling alone.
 ### Requirement: Webhook signature validation
 The agent SHALL validate the `X-Hub-Signature-256` header of every delivery
 as an HMAC-SHA256 of the raw request body computed with the
-`webhook.webhookSecret` value from the repo-root `flags.json` config file,
+`webhook.webhookSecret` value from the repo-root `openspec-agent.json` config file,
 using a timing-safe comparison. Deliveries that are unsigned
 or whose signature does not match SHALL be rejected and logged, and SHALL
 never trigger a manager cycle or any other agent action.

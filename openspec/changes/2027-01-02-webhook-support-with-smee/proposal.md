@@ -33,11 +33,11 @@ exactly what the agent cares about, and they arrive in real time.
   safety net rather than the primary signal. Webhook failures degrade back to
   polling.
 - **Repo-root config file** (review revision): webhook settings and feature
-  flags move from environment variables to `flags.json` at the repository
+  flags move from environment variables to `openspec-agent.json` at the repository
   root (extended with a `webhook` section), so end users can set these values
   by editing the repo. No new environment variables.
-- **Documentation**: `docs/` and `flags.schema.json` updated for the config
-  file, the `webhook` feature flag, and the new polling posture.
+- **Documentation**: `docs/` and `openspec-agent.schema.json` updated for
+  the config file, the `webhook` feature flag, and the new polling posture.
 
 ## Out of scope
 
@@ -60,8 +60,9 @@ exactly what the agent cares about, and they arrive in real time.
 
 - `issue-polling`: polling reduces to startup plus a configurable hourly
   reconciliation; webhook events trigger immediate polls.
-- `polling-flags`: `flags.json` moves to the repo root and gains a `webhook`
-  settings section plus a `webhook` feature flag.
+- `polling-flags`: the control surface becomes `openspec-agent.json` at the
+  repo root (renamed from `flags.json`) and gains a `webhook` settings
+  section plus a `webhook` feature flag.
 - `deployment`: no new environment variables; settings come from the
   repo-root config file; `POLL_INTERVAL` default posture becomes hourly.
 
@@ -69,8 +70,9 @@ exactly what the agent cares about, and they arrive in real time.
 
 - `src/` — new `webhook.ts` listener (gates, queues, cancellation),
   `flags.ts` (repo-root location, webhook section), `agent.ts` loop wiring.
-- `dashboard/server.js` — read `flags.json` from the repo root.
-- `package.json` — `smee-client` dependency; `flags.schema.json` extension.
+- `dashboard/server.js` — read `openspec-agent.json` from the repo root.
+- `package.json` — `smee-client` dependency; `openspec-agent.schema.json`
+  extension.
 - `src/test/` — tests for the gates, queue isolation, cancellation guards,
   and config parsing.
 - `docs/` — architecture, usage, getting-started, flags docs; `CHANGELOG.md`.

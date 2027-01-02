@@ -2,9 +2,11 @@
 
 ## 1. Config file and dependency
 
-- [ ] 1.1 Add `smee-client` as a dependency; move `flags.json` reading from
-  the sessions directory to the repository root (`src/flags.ts`); extend
-  `parseFlags`/`loadFlags` and `flags.schema.json` with a `webhook` section
+- [ ] 1.1 Add `smee-client` as a dependency; rename/move the flags control
+  surface from the sessions-directory `flags.json` to repo-root
+  `openspec-agent.json` (`src/flags.ts`); extend `parseFlags`/`loadFlags` and
+  the schema (`openspec-agent.schema.json`, renamed from `flags.schema.json`)
+  with a `webhook` section
   (`smeeUrl`, `webhookSecret`, both optional); change the `POLL_INTERVAL`
   default to 3600000 (hourly); add unit tests for parsing, the webhook
   section, and missing/malformed fallback
@@ -40,16 +42,16 @@
 ## 5. Flags support
 
 - [ ] 5.1 Add a `webhook` feature flag to `src/flags.ts` and
-  `flags.schema.json` (default on; when off, the listener does not start and
-  deliveries are ignored); update the status dashboard (`dashboard/server.js`)
-  to read `flags.json` from the repo root; add unit tests for flag parsing and
-  fallback
+  `openspec-agent.schema.json` (default on; when off, the listener does not
+  start and deliveries are ignored); update the status dashboard
+  (`dashboard/server.js`) to read `openspec-agent.json` from the repo root;
+  add unit tests for flag parsing and fallback
 
 ## 6. Documentation
 
 - [ ] 6.1 Update `docs/architecture.md` (webhook intake, queues, cancellation,
   revised polling posture), `docs/usage.md` and `docs/getting-started.md`
-  (repo-root `flags.json`, smee setup, secret handling), and `docs/flags.md`
+  (repo-root `openspec-agent.json`, smee setup, secret handling), and `docs/flags.md`
   (webhook section and flag); update `CHANGELOG.md`
 
 ## 7. Verification
