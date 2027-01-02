@@ -72,7 +72,7 @@
   once their cycle completes. Update the `webhook-intake` spec delta and
   `design.md`; add tests covering persistence across restart, startup
   recovery, timestamp ordering, and message-id idempotency
-- [ ] 8.2 Fix missing trailing newlines across the branch diff (review comment
+- [x] 8.2 Fix missing trailing newlines across the branch diff (review comment
   5120473326) and verify the full suite runs clean before pushing:
   `npm run build`, `npm run lint`, `npm run typecheck`, `npm test`, dashboard
   tests, and `openspec validate --all --strict`
