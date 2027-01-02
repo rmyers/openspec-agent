@@ -216,17 +216,18 @@ A corrupt or missing state file never fails the dashboard: it reports what it
 can see. The static page (`dashboard/public/`) renders the endpoint with
 vanilla JS and no client-side dependencies.
 
-### openspec-agent.json: feature, frequency, and webhook controls
+### openspec-agent.json: feature and frequency controls
 
-`openspec-agent.json` at the repository root is the single control surface for
-agent behavior: per-feature enable/disable toggles (`features`), an optional
+`openspec-agent.json` at the repository root is the control surface for agent
+behavior: per-feature enable/disable toggles (`features`) and an optional
 poll frequency override (`pollIntervalMs`, where `0` disables polling
-entirely), and the webhook intake settings (`webhook.smeeUrl`,
-`webhook.webhookSecret`). The polling loop reads it first each cycle, so
-toggles and frequency changes take effect without a restart. A missing or
-malformed file falls back to defaults — all features on, the configured
-`POLL_INTERVAL`, and no webhook listener — so the config layer can never wedge
-the agent. See [openspec-agent.json: polling and webhook control surface](flags.md)
+entirely). Webhook intake settings are not carried here: they come from the
+`WEBHOOK_SMEE_URL` and `WEBHOOK_SECRET` environment variables (see below).
+The polling loop reads it first each cycle, so toggles and frequency changes
+take effect without a restart. A missing or malformed file falls back to
+defaults — all features on, the configured `POLL_INTERVAL` — so the config
+layer can never wedge the agent. See
+[openspec-agent.json: feature flag and poll frequency control surface](flags.md)
 for the full contract.
 
 > added: [2026.12.19](../CHANGELOG.md#20261219)
@@ -234,9 +235,12 @@ for the full contract.
 ### Webhook intake via smee
 
 The agent can receive GitHub webhook events in real time through an optional
-smee-client listener configured from `openspec-agent.json` (`webhook.smeeUrl`,
-`webhook.webhookSecret`). smee connects outbound to a tunnel, so the agent
-needs no inbound port — consistent with the proxy-mediated, credential-isolated
+smee-client listener configured from the `WEBHOOK_SMEE_URL` and
+`WEBHOOK_SECRET` environment variables, read once at startup. The secret is
+provided through the deployment environment and never committed. When either
+variable is missing or empty, no listener starts and the agent runs on
+polling alone. smee connects outbound to a tunnel, so the agent needs no
+inbound port — consistent with the proxy-mediated, credential-isolated
 deployment. Every delivery passes three deterministic gates before any agent
 action:
 
@@ -417,10 +421,12 @@ The agent is configured via environment variables:
 - `PROXY_URL`: Proxy service endpoint
 - `MODEL_NAME`: Model ID served by the LLM endpoint (required; used by worker sessions)
 - `SMALL_MODEL_NAME`: Smaller model used by the manager session (optional; falls back to `MODEL_NAME`)
+- `WEBHOOK_SMEE_URL`: smee tunnel URL for the webhook listener (optional; missing or empty means no listener)
+- `WEBHOOK_SECRET`: shared secret for webhook signature validation (optional; sensitive — never committed)
 
-Feature flags, the poll frequency override, and the webhook intake settings
-are configured in the repo-root `openspec-agent.json` config file, not via
-environment variables (see [openspec-agent.json](flags.md)).
+Feature flags and the poll frequency override are configured in the repo-root
+`openspec-agent.json` config file, not via environment variables (see
+[openspec-agent.json](flags.md)).
 
 The Go proxy is configured via environment variables:
 - `PROXY_PORT`: Port to listen on (default: 8080)

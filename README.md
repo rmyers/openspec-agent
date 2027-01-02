@@ -56,6 +56,11 @@ PROXY_URL=http://proxy:8080
 LLM_API_URL=https://api.anthropic.com
 LLM_API_KEY=your-llm-api-key
 GITHUB_TOKEN=your-github-token
+# Optional: webhook intake via smee. WEBHOOK_SECRET is sensitive — provide
+# it through the deployment environment and never commit it. When either
+# value is missing or empty, the agent runs on polling alone.
+WEBHOOK_SMEE_URL=https://smee.io/your-channel
+WEBHOOK_SECRET=your-webhook-secret
 ```
 
 See [docs/usage.md](docs/usage.md) for detailed configuration and GitHub setup instructions.

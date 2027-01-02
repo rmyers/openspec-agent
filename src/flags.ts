@@ -2,30 +2,23 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * openspec-agent.json is the single control surface for polling and webhook
- * behavior: feature enable/disable toggles, an optional poll frequency
- * override, and the webhook intake settings. The file lives at the
- * repository root so end users can configure the agent by editing the repo.
+ * openspec-agent.json is the control surface for feature flags and poll
+ * frequency: feature enable/disable toggles and an optional poll frequency
+ * override. The file lives at the repository root so end users can configure
+ * the agent by editing the repo. Webhook intake settings are not carried
+ * here: they come from the WEBHOOK_SMEE_URL and WEBHOOK_SECRET environment
+ * variables (see the webhook-intake capability).
  *
  * A missing or malformed file falls back to defaults (all features on, the
- * configured poll interval, no webhook listener) with a warning — the
- * config layer can never wedge the agent.
+ * configured poll interval) with a warning — the config layer can never
+ * wedge the agent.
  */
-
-export interface WebhookConfig {
-  /** smee tunnel URL the listener connects to; unset means no listener. */
-  smeeUrl?: string;
-  /** Shared secret used to validate X-Hub-Signature-256 deliveries. */
-  webhookSecret?: string;
-}
 
 export interface PollingFlags {
   /** Feature toggles; a feature not listed here is enabled. */
   features: Record<string, boolean>;
   /** Effective poll frequency in milliseconds; 0 disables polling entirely. */
   pollIntervalMs: number;
-  /** Webhook intake settings; empty means no listener is configured. */
-  webhook: WebhookConfig;
 }
 
 export const CONFIG_FILENAME = "openspec-agent.json";
@@ -39,55 +32,22 @@ export function configPath(repoPath: string): string {
   return join(repoPath, CONFIG_FILENAME);
 }
 
-/** Default config: all features on, the given poll interval, no webhook. */
+/** Default config: all features on, the given poll interval. */
 export function defaultFlags(defaultPollIntervalMs: number): PollingFlags {
-  return { features: {}, pollIntervalMs: defaultPollIntervalMs, webhook: {} };
+  return { features: {}, pollIntervalMs: defaultPollIntervalMs };
 }
 
 function warn(message: string): void {
   console.error(`Warning: ${message}`);
 }
 
-function parseWebhookSection(
-  value: unknown
-): WebhookConfig {
-  const webhook: WebhookConfig = {};
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    warn(`${CONFIG_FILENAME}: "webhook" must be an object; ignoring it`);
-    return webhook;
-  }
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (key !== "smeeUrl" && key !== "webhookSecret") {
-      warn(`${CONFIG_FILENAME}: ignoring unknown key "webhook.${key}"`);
-    }
-  }
-  if (record.smeeUrl !== undefined) {
-    if (typeof record.smeeUrl !== "string" || record.smeeUrl.trim() === "") {
-      warn(
-        `${CONFIG_FILENAME}: "webhook.smeeUrl" must be a non-empty string; ignoring it`
-      );
-    } else {
-      webhook.smeeUrl = record.smeeUrl.trim();
-    }
-  }
-  if (record.webhookSecret !== undefined) {
-    if (typeof record.webhookSecret !== "string" || record.webhookSecret === "") {
-      warn(
-        `${CONFIG_FILENAME}: "webhook.webhookSecret" must be a non-empty string; ignoring it`
-      );
-    } else {
-      webhook.webhookSecret = record.webhookSecret;
-    }
-  }
-  return webhook;
-}
-
 /**
  * Parse and validate openspec-agent.json content. Malformed content
- * (unparsable JSON, unknown keys, non-boolean feature values, a negative or
- * invalid poll interval, or invalid webhook settings) falls back to defaults
- * or is ignored per-key with a warning.
+ * (unparsable JSON, unknown keys, non-boolean feature values, or a negative
+ * or invalid poll interval) falls back to defaults or is ignored per-key
+ * with a warning. A leftover "webhook" section from the previous layout is
+ * ignored with a migration warning naming the replacement environment
+ * variables.
  */
 export function parseFlags(raw: string, defaultPollIntervalMs: number): PollingFlags {
   let parsed: unknown;
@@ -107,7 +67,13 @@ export function parseFlags(raw: string, defaultPollIntervalMs: number): PollingF
   const flags = defaultFlags(defaultPollIntervalMs);
 
   for (const key of Object.keys(record)) {
-    if (key === "features" || key === "pollIntervalMs" || key === "webhook") {
+    if (key === "features" || key === "pollIntervalMs") {
+      continue;
+    }
+    if (key === "webhook") {
+      warn(
+        `${CONFIG_FILENAME}: "webhook" section is no longer read; webhook settings moved to the WEBHOOK_SMEE_URL and WEBHOOK_SECRET environment variables; ignoring it`
+      );
       continue;
     }
     warn(`${CONFIG_FILENAME}: ignoring unknown key "${key}"`);
@@ -145,10 +111,6 @@ export function parseFlags(raw: string, defaultPollIntervalMs: number): PollingF
     }
   }
 
-  if (record.webhook !== undefined) {
-    flags.webhook = parseWebhookSection(record.webhook);
-  }
-
   return flags;
 }
 
@@ -158,15 +120,6 @@ export function parseFlags(raw: string, defaultPollIntervalMs: number): PollingF
  */
 export function isFeatureEnabled(flags: PollingFlags, feature: string): boolean {
   return flags.features[feature] !== false;
-}
-
-/**
- * Returns whether the webhook listener can start: both `webhook.smeeUrl` and
- * `webhook.webhookSecret` must be present. An absent or incomplete webhook
- * section means the agent runs on polling alone.
- */
-export function isWebhookConfigured(flags: PollingFlags): boolean {
-  return Boolean(flags.webhook.smeeUrl) && Boolean(flags.webhook.webhookSecret);
 }
 
 /**

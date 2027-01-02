@@ -74,6 +74,12 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
     DEFAULT_MODEL_MAX_TOKENS
   );
 
+  // Webhook intake settings: read once at startup. Missing or empty values
+  // leave the listener off and the agent runs on polling alone. The secret
+  // is used byte-for-byte for HMAC validation, so it is not trimmed.
+  const webhookSmeeUrl = env.WEBHOOK_SMEE_URL?.trim() || undefined;
+  const webhookSecret = env.WEBHOOK_SECRET || undefined;
+
   return {
     repoPath,
     githubOwner,
@@ -86,5 +92,7 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
     smallModelName,
     modelContextWindow,
     modelMaxTokens,
+    webhookSmeeUrl,
+    webhookSecret,
   };
 }

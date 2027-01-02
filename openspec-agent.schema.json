@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/rmyers/openspec-agent/openspec-agent.schema.json",
   "title": "openspec-agent configuration",
-  "description": "Schema for openspec-agent.json, the single control surface for polling and webhook behavior. The file lives at the repository root so end users can configure the agent by editing the repo. A missing or malformed file falls back to defaults: all features on, the configured POLL_INTERVAL, and no webhook listener.",
+  "description": "Schema for openspec-agent.json, the control surface for feature flags and poll frequency. The file lives at the repository root so end users can configure the agent by editing the repo. Webhook intake settings are not carried here: they come from the WEBHOOK_SMEE_URL and WEBHOOK_SECRET environment variables. A missing or malformed file falls back to defaults: all features on, the configured POLL_INTERVAL, and no webhook listener.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -17,23 +17,6 @@
       "type": "integer",
       "minimum": 0,
       "description": "Poll frequency override in milliseconds. 0 disables polling entirely. When omitted, the agent uses the configured POLL_INTERVAL (default posture: hourly)."
-    },
-    "webhook": {
-      "type": "object",
-      "description": "Webhook intake settings. When the section is absent or either value is missing, no smee listener starts and the agent runs on polling alone.",
-      "additionalProperties": false,
-      "properties": {
-        "smeeUrl": {
-          "type": "string",
-          "minLength": 1,
-          "description": "smee tunnel URL the listener connects to (e.g. https://smee.io/your-channel)."
-        },
-        "webhookSecret": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Shared secret used to validate the X-Hub-Signature-256 header of every delivery. Sensitive: keep it out of version control and provide the file via a mounted/overridden copy at deploy time."
-        }
-      }
     }
   }
 }

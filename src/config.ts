@@ -12,6 +12,11 @@ export interface AgentConfig {
   // the proxy; unset values fall back to the defaults below.
   modelContextWindow?: number;
   modelMaxTokens?: number;
+  // Webhook intake settings, read once at startup from WEBHOOK_SMEE_URL and
+  // WEBHOOK_SECRET. When either is missing or empty, no listener starts and
+  // the agent runs on polling alone.
+  webhookSmeeUrl?: string;
+  webhookSecret?: string;
 }
 
 export const DEFAULT_MODEL_CONTEXT_WINDOW = 128_000;

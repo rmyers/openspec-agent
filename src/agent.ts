@@ -17,7 +17,6 @@ import {
 import {
   effectiveWaitMs,
   isFeatureEnabled,
-  isWebhookConfigured,
   loadFlags,
   type PollingFlags,
 } from "./flags.js";
@@ -286,18 +285,22 @@ export class Agent {
     void this.stopWebhookListener();
   }
 
-  // syncWebhookListener starts the smee listener when the config file
-  // configures it and the `webhook` feature flag is on, and stops it when
-  // either turns off. The listener is re-evaluated every cycle so toggles
-  // apply without a restart. Connection failures are logged inside the
-  // listener and never crash the agent: polling keeps running.
+  // syncWebhookListener starts the smee listener when the environment
+  // configures it (WEBHOOK_SMEE_URL / WEBHOOK_SECRET, read once at startup)
+  // and the `webhook` feature flag is on, and stops it when either turns
+  // off. The listener is re-evaluated every cycle so flag toggles apply
+  // without a restart. Connection failures are logged inside the listener
+  // and never crash the agent: polling keeps running.
   private async syncWebhookListener(flags: PollingFlags): Promise<void> {
+    const { webhookSmeeUrl: smeeUrl, webhookSecret } = this.config;
     const desired =
-      isWebhookConfigured(flags) && isFeatureEnabled(flags, "webhook");
-    if (desired && this.webhookListener === null) {
+      Boolean(smeeUrl) &&
+      Boolean(webhookSecret) &&
+      isFeatureEnabled(flags, "webhook");
+    if (desired && this.webhookListener === null && smeeUrl && webhookSecret) {
       const listener = new WebhookListener({
-        smeeUrl: flags.webhook.smeeUrl as string,
-        webhookSecret: flags.webhook.webhookSecret as string,
+        smeeUrl,
+        webhookSecret,
         owner: this.config.githubOwner,
         repo: this.config.githubRepo,
         maintainers: this.config.maintainers,

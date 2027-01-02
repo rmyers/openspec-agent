@@ -12,22 +12,21 @@ gracefully to polling when webhooks are unavailable.
 
 ### Requirement: Webhook intake via smee-client
 The agent SHALL support receiving GitHub webhook events in real time through
-an smee-client listener configured from the repo-root `openspec-agent.json` config
-file (`webhook.smeeUrl`). The listener SHALL process only the event types the
-agent needs (issue and comment activity on the configured repository) and
-SHALL ignore all other deliveries. When the webhook section is absent or
-incomplete in the config file, the listener SHALL NOT start and the agent
-SHALL operate on polling alone.
+an smee-client listener configured from the `WEBHOOK_SMEE_URL` and
+`WEBHOOK_SECRET` environment variables, read at startup. The listener SHALL
+process only the event types the agent needs (issue and comment activity on
+the configured repository) and SHALL ignore all other deliveries. When
+either environment variable is missing or empty, the listener SHALL NOT
+start and the agent SHALL operate on polling alone.
 
 #### Scenario: Listener starts when configured
-- **GIVEN** the repo-root `openspec-agent.json` configures `webhook.smeeUrl` and
-  `webhook.webhookSecret` and the `webhook` feature flag is on
+- **GIVEN** the environment provides `WEBHOOK_SMEE_URL` and
+  `WEBHOOK_SECRET` and the `webhook` feature flag is on
 - **WHEN** the agent starts
 - **THEN** the smee-client listener connects and begins accepting deliveries
 
 #### Scenario: Listener disabled when unconfigured
-- **GIVEN** the config file has no `webhook` section or it is missing
-  `smeeUrl` or `webhookSecret`
+- **GIVEN** `WEBHOOK_SMEE_URL` or `WEBHOOK_SECRET` is not set or is empty
 - **WHEN** the agent starts
 - **THEN** no listener is started and the agent runs on the polling loop only
 
@@ -38,11 +37,10 @@ SHALL operate on polling alone.
 
 ### Requirement: Webhook signature validation
 The agent SHALL validate the `X-Hub-Signature-256` header of every delivery
-as an HMAC-SHA256 of the raw request body computed with the
-`webhook.webhookSecret` value from the repo-root `openspec-agent.json` config file,
-using a timing-safe comparison. Deliveries that are unsigned
-or whose signature does not match SHALL be rejected and logged, and SHALL
-never trigger a manager cycle or any other agent action.
+as an HMAC-SHA256 of the raw request body computed with the `WEBHOOK_SECRET`
+environment variable value, using a timing-safe comparison. Deliveries that
+are unsigned or whose signature does not match SHALL be rejected and logged,
+and SHALL never trigger a manager cycle or any other agent action.
 
 #### Scenario: Valid signature accepted
 - **GIVEN** a delivery carries a correct `X-Hub-Signature-256` computed with
