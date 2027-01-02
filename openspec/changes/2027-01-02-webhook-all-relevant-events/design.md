@@ -93,7 +93,50 @@ Both constants are module-level defaults, not configuration: the issue asks
 for "a pause a few seconds or so", and adding config surface is out of
 scope.
 
-## 4. What does not change
+## 4. Cross-issue serialization around worker delegation
+
+Per-issue queues are independent by design: one issue's webhook work never
+blocks or cancels another's. That independence is correct for queueing, but
+it is not sufficient once the manager delegates to worker sessions. A
+worker session runs in the repository working tree with full tooling (git,
+gh, openspec), and the manager's `delegate_to_worker` tool waits for the
+worker's result before the manager continues. If issue 42's worker is
+mid-delegation and a webhook for issue 43 fires a cycle, a naive per-issue
+drain would start issue 43's manager cycle — and potentially issue 43's
+worker — while issue 42's worker is still running. Two workers interleaving
+git operations on the same checkout is exactly the failure the maintainer
+flagged in the issue #27 review: "issue 42 has active worker session, issue
+43 has a new review on it. That should wait for the manager to finish its
+delegation to the worker instance."
+
+The fix is a **global delegation lock**, a single agent-level mutex that
+represents "a worker delegation is in flight":
+
+1. The `delegate_to_worker` tool holds the lock for the worker's full run
+   (session creation → prompt → compaction → dispose). Only one worker
+   delegation executes at a time across all issues, regardless of what
+   triggered the cycle — this also protects the hourly reconciliation path.
+   It extends the manager-loop guarantee ("SHALL NOT issue parallel or
+   interleaved delegations") from within a single cycle to across
+   concurrently-triggered cycles.
+2. A webhook-triggered evidence-gated cycle waits for the lock before it
+   starts. If a delegation is in flight, the cycle does not begin until the
+   delegation finishes; the delivery stays in the durable pending queue and
+   is marked processed only after the cycle actually runs (existing
+   `markProcessed` timing).
+3. The in-flight delegation is never canceled, preempted, or interleaved by
+   an arriving event. The existing cancellation guard is unchanged: it only
+   cancels when issue number, branch, and head sha all match, so a
+   cross-issue event never cancels anything.
+
+Interaction with the debounce (section 3): the per-issue debounce timer may
+expire while the lock is held; the cycle's start is simply deferred until
+the lock is released. Waiting cycles proceed once the delegation finishes,
+and per-issue queues still serialize cycles for the same issue. The lock
+adds a cross-issue constraint only around delegation — it does not change
+per-issue queueing, debounce/coalescing, or the evidence gate.
+
+## 5. What does not change
 
 - **Signature validation** — HMAC-SHA256, timing-safe, reject-and-log.
 - **Actor authorization** — maintainer-only; non-maintainer events ignored.
@@ -106,7 +149,7 @@ scope.
   change only makes the agent notice the events that carry them.
 - **Polling posture** — startup poll + hourly reconciliation unchanged.
 
-## 5. Testing
+## 6. Testing
 
 - Scope: each new event type accepted on the configured repo; other repos
   and other event types still ignored.
@@ -115,5 +158,8 @@ scope.
 - Debounce: two deliveries for one issue within the pause → one cycle;
   deliveries for different issues → independent timers; max-wait cap forces
   a cycle under a continuous stream.
+- Delegation serialization: issue 42 mid-delegation + issue 43 review →
+  issue 43's cycle is deferred until the delegation finishes, then runs;
+  the in-flight delegation is never interrupted.
 - Regression: actor gate, signature gate, idempotency, and startup recovery
   tests keep passing unchanged.

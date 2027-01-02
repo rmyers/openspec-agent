@@ -98,3 +98,30 @@ debounce independently.
 - **WHEN** the agent processes the debounce timers
 - **THEN** each issue's cycle is scheduled independently and one issue's
   deliveries never delay or cancel another issue's
+
+### Requirement: Cross-issue events wait for in-flight delegation
+While a worker session is actively processing a delegated task for one
+issue, the agent SHALL defer webhook-triggered processing for other issues:
+the evidence-gated manager cycle for the affected issue SHALL wait until the
+in-flight delegation finishes before starting. The deferred delivery SHALL
+remain durably queued until its cycle runs, and the in-flight delegation
+SHALL NOT be canceled or interleaved by the arriving event.
+
+#### Scenario: Review on another issue waits for the delegation
+- **GIVEN** issue 42 has an active worker session and the manager is
+  mid-delegation to it
+- **WHEN** a signature-valid maintainer review delivery for issue 43
+  arrives
+- **THEN** the delivery is accepted and durably queued, and issue 43's
+  evidence-gated cycle does not start until issue 42's delegation finishes
+
+#### Scenario: In-flight delegation is never interrupted
+- **WHEN** an event for a different issue arrives while a worker delegation
+  is in flight
+- **THEN** the in-flight delegation and its worker session run to
+  completion unaffected
+
+#### Scenario: Deferred cycle runs after the delegation finishes
+- **WHEN** issue 42's delegation finishes
+- **THEN** issue 43's evidence-gated cycle runs and its delivery is marked
+  processed

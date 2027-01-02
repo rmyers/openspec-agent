@@ -49,6 +49,14 @@ expanded naively.
   `pull_request_review_comment` firing together) coalesces into a single
   evidence-gated cycle per issue. A maximum-wait cap prevents a continuous
   event stream from starving the cycle indefinitely.
+- **Defer cross-issue events during an in-flight delegation**: when a
+  webhook arrives for one issue while a worker session for a different
+  issue is actively processing a delegated task (issue 42's worker is
+  mid-delegation and issue 43 receives a new review), the new delivery is
+  accepted and durably queued, but its evidence-gated manager cycle waits
+  until the in-flight delegation finishes before starting — the two never
+  interleave. The in-flight delegation is never canceled or preempted by
+  the arriving event.
 - **Reuse the existing durable machinery**: accepted deliveries keep being
   persisted to the `FileWebhookQueue` pending folder (timestamped, message-
   id idempotent, recovered on startup), and the per-issue queue, guarded
@@ -62,6 +70,10 @@ expanded naively.
   webhook change only makes the agent *notice* those events sooner.
 - No changes to the signature validation, actor authorization, maintainer
   trust rules, or the polling posture (startup + hourly reconciliation).
+- No changes to the delegation or cancellation semantics: an arriving
+  event never cancels or preempts an in-flight delegation or worker
+  session, and the existing same-issue cancellation guard (issue number,
+  branch, and head sha must all match) is unchanged.
 - No new GitHub App, no webhook replay/backfill, no changes to the proxy,
   dashboard, or manager/worker workflow.
 - No new configuration surface: the debounce pause is a module constant
@@ -74,18 +86,25 @@ expanded naively.
 - `webhook-intake`: the accepted event scope expands to the PR-related
   events; deliveries become debounced wake-up signals that coalesce into
   one evidence-gated cycle per issue; issue/PR number extraction covers PR
-  payloads.
+  payloads; events for other issues defer while a worker delegation is in
+  flight.
 
 ## Impact
 
 - `src/webhook.ts` — `RELEVANT_EVENTS` expansion, `extractIssueNumber`
   handles `pull_request.number`.
 - `src/agent.ts` — webhook wiring gains the per-issue debounce timer
-  between delivery acceptance and the evidence-gated cycle; `FileWebhookQueue`
-  persistence, idempotency, and startup recovery are unchanged.
+  between delivery acceptance and the evidence-gated cycle, plus a global
+  delegation lock that webhook-triggered cycles wait on before starting;
+  `FileWebhookQueue` persistence, idempotency, and startup recovery are
+  unchanged.
+- `src/manager.ts` — the `delegate_to_worker` tool holds the delegation
+  lock for the worker's full run so only one worker delegation is in
+  flight at a time.
 - `src/test/` — tests for the expanded scope, PR number extraction,
   debounce coalescing (review + review_comment → one cycle), the max-wait
-  cap, and unchanged actor-gate behavior.
+  cap, cross-issue deferral during an in-flight delegation, and unchanged
+  actor-gate behavior.
 - `docs/architecture.md`, `CHANGELOG.md`.
 
 ## Approval

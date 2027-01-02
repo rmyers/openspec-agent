@@ -29,12 +29,25 @@
   unit tests for coalescing (review + review_comment → one cycle),
   per-issue timer independence, and the max-wait cap
 
-## 4. Documentation
+## 4. Cross-issue delegation serialization
 
-- [ ] 4.1 Update `docs/architecture.md` (expanded event scope, wake-up +
-  debounce posture) and `CHANGELOG.md`
+- [ ] 4.1 Add a global delegation lock (agent-level mutex) held by the
+  `delegate_to_worker` tool for the worker's full run, so only one worker
+  delegation is in flight at a time; a webhook-triggered evidence-gated
+  cycle for another issue waits for the lock before starting (the delivery
+  stays durably queued and is marked processed only after the cycle runs);
+  the in-flight delegation is never canceled or interleaved by an arriving
+  event; add unit tests (issue 42 mid-delegation + issue 43 review →
+  issue 43's cycle is deferred until the delegation completes, then runs;
+  the in-flight delegation is unaffected)
 
-## 5. Verification
+## 5. Documentation
 
-- [ ] 5.1 Run `npm run build && npm run lint && npm run typecheck && npm test`
+- [ ] 5.1 Update `docs/architecture.md` (expanded event scope, wake-up +
+  debounce posture, cross-issue delegation serialization) and
+  `CHANGELOG.md`
+
+## 6. Verification
+
+- [ ] 6.1 Run `npm run build && npm run lint && npm run typecheck && npm test`
   and `openspec validate --all --strict`; verify all pass
