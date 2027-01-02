@@ -62,6 +62,8 @@ hygiene fix. Out of scope, stated explicitly in the proposal.
 
 `docker-compose.yml` passes `WEBHOOK_SMEE_URL=${WEBHOOK_SMEE_URL:-}` and
 `WEBHOOK_SECRET=${WEBHOOK_SECRET:-}` to the agent container (empty default =
-disabled, matching the polling-only degradation). No dashboard change: the
-dashboard reads `openspec-agent.json` read-only and never touched the
-webhook values.
+disabled, matching the polling-only degradation). `.env.example` gains both
+variables with comments — flagging `WEBHOOK_SECRET` as sensitive and never
+to be committed — so the documented setup path stays complete. No dashboard
+change: the dashboard reads `openspec-agent.json` read-only and never
+touched the webhook values.

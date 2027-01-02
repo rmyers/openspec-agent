@@ -33,9 +33,11 @@ time — an awkward workaround that env vars solve natively.
   listener without a restart; the connection values themselves come from the
   environment.
 - **Deployment and docs updated**: `docker-compose.yml` passes the two new
-  variables through to the agent container; `docs/flags.md`,
-  `docs/architecture.md`, and the README describe the env-var configuration
-  and drop the mounted-file workaround; `CHANGELOG.md` records the change.
+  variables through to the agent container; `.env.example` documents
+  `WEBHOOK_SMEE_URL` and `WEBHOOK_SECRET` alongside the other deployment
+  variables; `docs/flags.md`, `docs/architecture.md`, and the README describe
+  the env-var configuration and drop the mounted-file workaround;
+  `CHANGELOG.md` records the change.
 
 ## Out of scope
 
@@ -79,6 +81,8 @@ time — an awkward workaround that env vars solve natively.
 - `src/test/` — update flags and webhook configuration tests.
 - `docker-compose.yml` — pass `WEBHOOK_SMEE_URL` / `WEBHOOK_SECRET` to the
   agent container.
+- `.env.example` — add the two new variables with comments explaining that
+  `WEBHOOK_SECRET` is sensitive and must not be committed.
 - `docs/flags.md`, `docs/architecture.md`, `README.md`, `CHANGELOG.md`.
 
 ## Approval

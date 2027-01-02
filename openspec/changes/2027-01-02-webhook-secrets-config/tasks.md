@@ -24,3 +24,9 @@
   `docs/architecture.md`, and `README.md` to describe env-based webhook
   configuration and drop the mounted-file workaround; record the change in
   `CHANGELOG.md`
+
+## 4. Environment example file
+
+- [ ] 4.1 Add `WEBHOOK_SMEE_URL` and `WEBHOOK_SECRET` to `.env.example` at
+  the repo root, with comments explaining their purpose and that
+  `WEBHOOK_SECRET` is sensitive and must not be committed
