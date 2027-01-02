@@ -66,11 +66,35 @@ authorization rule the polling path enforces.
 - **THEN** the agent ignores the event and takes no action
 
 ### Requirement: Per-issue event queue
-The agent SHALL enqueue signature-valid, maintainer-authorized deliveries
-into a per-issue message queue keyed by issue number. Events for different
-issues SHALL be handled independently: one issue's queue SHALL NOT block,
-delay, or cancel another issue's events, and the agent SHALL NOT run
-concurrent manager cycles for the same issue.
+The agent SHALL persist signature-valid, maintainer-authorized deliveries into
+a file-based pending queue in the agent store before processing them. Each
+delivery is written as one file carrying a timestamp (for ordering) and a
+message id (for idempotency). On startup the agent SHALL scan the pending
+folder and handle every pending task in timestamp order. Deliveries whose
+message id is already pending or processed SHALL be skipped, and items SHALL
+be marked processed once their cycle completes.
+
+#### Scenario: Pending deliveries survive an interruption
+- **GIVEN** a valid delivery was persisted to the pending folder but the
+  agent was interrupted before processing it
+- **WHEN** the agent restarts
+- **THEN** the startup scan finds the pending task and handles it
+
+#### Scenario: Duplicate deliveries are idempotent
+- **GIVEN** a delivery with a given message id is already pending or was
+  already processed
+- **WHEN** the same message id arrives again
+- **THEN** the agent skips it without running another cycle
+
+#### Scenario: Pending items are handled in timestamp order
+- **GIVEN** multiple deliveries are pending in the pending folder
+- **WHEN** the agent recovers them on startup
+- **THEN** they are handled oldest first, by timestamp
+
+### Requirement: Independent per-issue processing
+Events for different issues SHALL be handled independently: one issue's queue
+SHALL NOT block, delay, or cancel another issue's events, and the agent SHALL
+NOT run concurrent manager cycles for the same issue.
 
 #### Scenario: Events for different issues are independent
 - **GIVEN** issue #41 and issue #42 each have queued events

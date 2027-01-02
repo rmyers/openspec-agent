@@ -1,3 +1,5 @@
+import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { WebhookDelivery } from "./webhook.js";
 
 /**
@@ -172,4 +174,176 @@ export class InFlightRegistry {
   isCancellationRequested(issueNumber: number): boolean {
     return this.canceled.has(issueNumber);
   }
+}
+
+/** A delivery persisted in the pending folder, with ordering and idempotency metadata. */
+export interface QueuedWebhookItem {
+  /** Stable delivery id (GitHub delivery GUID or content hash); the dedupe key. */
+  messageId: string;
+  /** Epoch milliseconds the item was persisted; pending items sort by this. */
+  timestamp: number;
+  /** The accepted delivery to process. */
+  delivery: WebhookDelivery;
+}
+
+/** How many processed message ids are remembered for idempotency checks. */
+const PROCESSED_ID_CAP = 1000;
+
+/** Sanitize a message id for use as a file name. */
+function sanitizeFileName(messageId: string): string {
+  return messageId.replace(/[^A-Za-z0-9._-]/g, "_");
+}
+
+/**
+ * FileWebhookQueue is the durable, file-based webhook queue.
+ *
+ * Accepted deliveries are persisted — before they are processed — as one JSON
+ * file per message in the pending folder (`<pendingDir>/<timestamp>-<messageId>.json`),
+ * so nothing is lost if the agent is interrupted: on startup the main loop
+ * lists the pending folder and handles every pending task. Each item carries
+ * a timestamp (for sorting) and a message id (for idempotency): a delivery
+ * whose id is already pending or already processed is skipped, and items are
+ * marked processed once their cycle completes.
+ */
+export class FileWebhookQueue {
+  private readonly pendingDir: string;
+  private readonly processedFile: string;
+
+  constructor(pendingDir: string, processedFile: string) {
+    this.pendingDir = pendingDir;
+    this.processedFile = processedFile;
+  }
+
+  /**
+   * enqueue persists an item to the pending folder. Returns false (and writes
+   * nothing) when the message id is already pending or already processed —
+   * redeliveries are idempotent no-ops.
+   */
+  async enqueue(item: QueuedWebhookItem): Promise<boolean> {
+    await mkdir(this.pendingDir, { recursive: true });
+    const pendingIds = await this.pendingIds();
+    if (
+      pendingIds.has(item.messageId) ||
+      (await this.isProcessed(item.messageId))
+    ) {
+      return false;
+    }
+    const name = `${item.timestamp}-${sanitizeFileName(item.messageId)}.json`;
+    await writeFile(
+      join(this.pendingDir, name),
+      JSON.stringify(item, null, 2) + "\n",
+      "utf8"
+    );
+    return true;
+  }
+
+  /**
+   * listPending returns the pending items sorted by timestamp (oldest first,
+   * message id breaking ties). Unparsable files are skipped so one corrupt
+   * file can never wedge recovery.
+   */
+  async listPending(): Promise<QueuedWebhookItem[]> {
+    let names: string[];
+    try {
+      names = await readdir(this.pendingDir);
+    } catch {
+      return [];
+    }
+    const items: QueuedWebhookItem[] = [];
+    for (const name of names.sort()) {
+      if (!name.endsWith(".json")) {
+        continue;
+      }
+      try {
+        const raw = await readFile(join(this.pendingDir, name), "utf8");
+        const parsed: unknown = JSON.parse(raw);
+        if (isQueuedWebhookItem(parsed)) {
+          items.push(parsed);
+        }
+      } catch {
+        // Corrupt pending file: skip it rather than wedge startup recovery.
+      }
+    }
+    items.sort(
+      (a, b) =>
+        a.timestamp - b.timestamp ||
+        (a.messageId < b.messageId ? -1 : a.messageId > b.messageId ? 1 : 0)
+    );
+    return items;
+  }
+
+  /** Number of items currently in the pending folder. */
+  async pendingCount(): Promise<number> {
+    return (await this.listPending()).length;
+  }
+
+  /**
+   * markProcessed removes the item from the pending folder and records its
+   * message id as processed, so the same id is skipped on later deliveries.
+   */
+  async markProcessed(messageId: string): Promise<void> {
+    let names: string[] = [];
+    try {
+      names = await readdir(this.pendingDir);
+    } catch {
+      names = [];
+    }
+    for (const name of names) {
+      if (!name.endsWith(`-${sanitizeFileName(messageId)}.json`)) {
+        continue;
+      }
+      try {
+        await unlink(join(this.pendingDir, name));
+      } catch {
+        // Already gone; nothing to do.
+      }
+    }
+    const processed = await this.readProcessed();
+    if (!processed.includes(messageId)) {
+      processed.push(messageId);
+      const capped = processed.slice(-PROCESSED_ID_CAP);
+      await writeFile(this.processedFile, JSON.stringify(capped, null, 2) + "\n", "utf8");
+    }
+  }
+
+  /** isProcessed reports whether a message id was already processed. */
+  async isProcessed(messageId: string): Promise<boolean> {
+    return (await this.readProcessed()).includes(messageId);
+  }
+
+  /** The set of message ids currently sitting in the pending folder. */
+  private async pendingIds(): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (const item of await this.listPending()) {
+      ids.add(item.messageId);
+    }
+    return ids;
+  }
+
+  private async readProcessed(): Promise<string[]> {
+    try {
+      const raw = await readFile(this.processedFile, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((id): id is string => typeof id === "string");
+      }
+    } catch {
+      // Missing or corrupt processed file: treat as empty.
+    }
+    return [];
+  }
+}
+
+/** Type guard for pending items read back from disk. */
+function isQueuedWebhookItem(value: unknown): value is QueuedWebhookItem {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.messageId === "string" &&
+    typeof record.timestamp === "number" &&
+    typeof record.delivery === "object" &&
+    record.delivery !== null
+  );
 }

@@ -1,15 +1,24 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  FileWebhookQueue,
   IssueEventQueue,
   InFlightRegistry,
   canCancelInFlight,
   type BranchStateSnapshot,
+  type QueuedWebhookItem,
 } from "../webhook-queue.js";
 import type { WebhookDelivery } from "../webhook.js";
 
+let deliveryCounter = 0;
+
 function delivery(issueNumber: number, actor = "alice"): WebhookDelivery {
+  deliveryCounter += 1;
   return {
+    messageId: `msg-${issueNumber}-${deliveryCounter}`,
     event: "issues",
     actor,
     issueNumber,
@@ -195,5 +204,141 @@ describe("InFlightRegistry", () => {
     registry.end(42);
     assert.strictEqual(registry.get(42), undefined);
     assert.strictEqual(registry.isCancellationRequested(42), false);
+  });
+});
+
+describe("FileWebhookQueue", () => {
+  async function makeQueue(): Promise<FileWebhookQueue> {
+    const dir = await mkdtemp(join(tmpdir(), "webhook-queue-test-"));
+    return new FileWebhookQueue(
+      join(dir, "webhook-pending"),
+      join(dir, "webhook-processed.json")
+    );
+  }
+
+  function item(messageId: string, timestamp: number, issueNumber = 42): QueuedWebhookItem {
+    return { messageId, timestamp, delivery: delivery(issueNumber) };
+  }
+
+  it("persists items to the pending folder and survives a restart", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "webhook-queue-test-"));
+    const pendingDir = join(dir, "webhook-pending");
+    const processedFile = join(dir, "webhook-processed.json");
+    const queue = new FileWebhookQueue(pendingDir, processedFile);
+
+    const queued = await queue.enqueue(item("msg-1", 1000));
+    assert.strictEqual(queued, true);
+
+    // A fresh queue instance over the same directory simulates a restart:
+    // the pending item is still there, with its contents intact.
+    const restarted = new FileWebhookQueue(pendingDir, processedFile);
+    const pending = await restarted.listPending();
+    assert.strictEqual(pending.length, 1);
+    assert.strictEqual(pending[0].messageId, "msg-1");
+    assert.strictEqual(pending[0].timestamp, 1000);
+    assert.strictEqual(pending[0].delivery.issueNumber, 42);
+
+    const files = await readdir(pendingDir);
+    assert.strictEqual(files.length, 1);
+    assert.ok(files[0].startsWith("1000-"));
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("lists pending items sorted by timestamp, oldest first", async () => {
+    const queue = await makeQueue();
+    await queue.enqueue(item("msg-300", 300));
+    await queue.enqueue(item("msg-100", 100));
+    await queue.enqueue(item("msg-200", 200));
+
+    const pending = await queue.listPending();
+    assert.deepStrictEqual(
+      pending.map((p) => p.messageId),
+      ["msg-100", "msg-200", "msg-300"]
+    );
+  });
+
+  it("breaks timestamp ties by message id", async () => {
+    const queue = await makeQueue();
+    await queue.enqueue(item("msg-b", 100));
+    await queue.enqueue(item("msg-a", 100));
+
+    const pending = await queue.listPending();
+    assert.deepStrictEqual(
+      pending.map((p) => p.messageId),
+      ["msg-a", "msg-b"]
+    );
+  });
+
+  it("skips a delivery whose message id is already pending", async () => {
+    const queue = await makeQueue();
+    const first = await queue.enqueue(item("msg-dup", 100));
+    const second = await queue.enqueue(item("msg-dup", 200));
+    assert.strictEqual(first, true);
+    assert.strictEqual(second, false);
+    assert.strictEqual(await queue.pendingCount(), 1);
+  });
+
+  it("skips a delivery whose message id was already processed", async () => {
+    const queue = await makeQueue();
+    await queue.enqueue(item("msg-done", 100));
+    await queue.markProcessed("msg-done");
+
+    assert.strictEqual(await queue.isProcessed("msg-done"), true);
+    const again = await queue.enqueue(item("msg-done", 200));
+    assert.strictEqual(again, false);
+    assert.strictEqual(await queue.pendingCount(), 0);
+  });
+
+  it("markProcessed removes the pending file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "webhook-queue-test-"));
+    const pendingDir = join(dir, "webhook-pending");
+    const queue = new FileWebhookQueue(pendingDir, join(dir, "webhook-processed.json"));
+    await queue.enqueue(item("msg-1", 100));
+
+    await queue.markProcessed("msg-1");
+    assert.strictEqual(await queue.pendingCount(), 0);
+    assert.strictEqual((await readdir(pendingDir)).length, 0);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("recovers every pending task in timestamp order on startup", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "webhook-queue-test-"));
+    const pendingDir = join(dir, "webhook-pending");
+    const processedFile = join(dir, "webhook-processed.json");
+
+    // First run: three deliveries are persisted, then the process is
+    // interrupted before any of them is processed.
+    const firstRun = new FileWebhookQueue(pendingDir, processedFile);
+    await firstRun.enqueue(item("msg-3", 300, 43));
+    await firstRun.enqueue(item("msg-1", 100, 41));
+    await firstRun.enqueue(item("msg-2", 200, 42));
+
+    // Restart: a fresh queue finds the pending tasks and the main loop
+    // handles them oldest first, marking each processed as it completes.
+    const restarted = new FileWebhookQueue(pendingDir, processedFile);
+    const handled: string[] = [];
+    for (const pending of await restarted.listPending()) {
+      handled.push(pending.messageId);
+      await restarted.markProcessed(pending.messageId);
+    }
+    assert.deepStrictEqual(handled, ["msg-1", "msg-2", "msg-3"]);
+    assert.strictEqual(await restarted.pendingCount(), 0);
+    assert.strictEqual(await restarted.isProcessed("msg-1"), true);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("skips a corrupt pending file instead of wedging recovery", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "webhook-queue-test-"));
+    const pendingDir = join(dir, "webhook-pending");
+    const queue = new FileWebhookQueue(pendingDir, join(dir, "webhook-processed.json"));
+    await queue.enqueue(item("msg-1", 100));
+    await writeFile(join(pendingDir, "1500-corrupt.json"), "{not json", "utf8");
+
+    const pending = await queue.listPending();
+    assert.deepStrictEqual(
+      pending.map((p) => p.messageId),
+      ["msg-1"]
+    );
+    await rm(dir, { recursive: true, force: true });
   });
 });

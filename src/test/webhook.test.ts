@@ -3,6 +3,7 @@ import assert from "node:assert";
 import { createHmac } from "node:crypto";
 import {
   computeSignatureHex,
+  deriveMessageId,
   evaluateDelivery,
   extractActor,
   extractIssueNumber,
@@ -48,6 +49,7 @@ interface MessageOptions {
   event?: string;
   signature?: string | null;
   payload?: Record<string, unknown>;
+  deliveryId?: string;
 }
 
 function makeMessage(options: MessageOptions = {}): string {
@@ -57,6 +59,9 @@ function makeMessage(options: MessageOptions = {}): string {
     "x-github-event": options.event ?? "issues",
     body: payload,
   };
+  if (options.deliveryId !== undefined) {
+    message["x-github-delivery"] = options.deliveryId;
+  }
   const signature =
     options.signature === null ? undefined : options.signature ?? sign(body);
   if (signature !== undefined) {
@@ -177,6 +182,45 @@ describe("evaluateDelivery gates", () => {
     assert.strictEqual(decision.delivery.event, "issues");
     assert.strictEqual(decision.delivery.actor, "alice");
     assert.strictEqual(decision.delivery.issueNumber, 42);
+  });
+
+  it("derives the messageId from the X-GitHub-Delivery header", () => {
+    const decision = evaluateDelivery(
+      makeMessage({ deliveryId: "delivery-guid-123" }),
+      GATES
+    );
+    assert.strictEqual(decision.status, "accepted");
+    assert.ok(decision.delivery !== undefined);
+    assert.strictEqual(decision.delivery.messageId, "delivery-guid-123");
+  });
+
+  it("falls back to a stable content hash when no delivery id is present", () => {
+    const message = makeMessage();
+    const first = evaluateDelivery(message, GATES);
+    const second = evaluateDelivery(message, GATES);
+    assert.strictEqual(first.status, "accepted");
+    assert.strictEqual(second.status, "accepted");
+    assert.ok(first.delivery !== undefined && second.delivery !== undefined);
+    // Identical redeliveries derive the same id, so the durable queue can
+    // dedupe them; different bodies derive different ids.
+    assert.strictEqual(first.delivery.messageId, second.delivery.messageId);
+    assert.match(first.delivery.messageId, /^[0-9a-f]{32}$/);
+
+    const other = evaluateDelivery(makeMessage({ payload: issuePayload(43) }), GATES);
+    assert.ok(other.delivery !== undefined);
+    assert.notStrictEqual(other.delivery.messageId, first.delivery.messageId);
+  });
+
+  it("deriveMessageId prefers the delivery header over the content hash", () => {
+    const id = deriveMessageId(
+      { "x-github-delivery": "guid-1" },
+      "some-body"
+    );
+    assert.strictEqual(id, "guid-1");
+    assert.strictEqual(
+      deriveMessageId({}, "some-body"),
+      deriveMessageId({}, "some-body")
+    );
   });
 
   it("rejects a delivery with an invalid signature", () => {

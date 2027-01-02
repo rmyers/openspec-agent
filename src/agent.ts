@@ -52,7 +52,12 @@ import {
   createWorkerSystemPromptExtension,
 } from "./worker.js";
 import { WebhookListener, type WebhookDelivery } from "./webhook.js";
-import { InFlightRegistry, IssueEventQueue } from "./webhook-queue.js";
+import {
+  FileWebhookQueue,
+  InFlightRegistry,
+  IssueEventQueue,
+  type QueuedWebhookItem,
+} from "./webhook-queue.js";
 
 export interface Issue {
   number: number;
@@ -221,15 +226,21 @@ export class Agent {
   private config: AgentConfig;
   private running = false;
   private agentLogin: string | null = null;
-  // Webhook intake state: per-issue delivery queues, the in-flight registry
-  // backing the cancellation guard, and the smee listener (null when the
-  // listener is not configured, disabled, or failed to build).
+  // Webhook intake state: the durable file-based pending queue, per-issue
+  // delivery queues, the in-flight registry backing the cancellation guard,
+  // and the smee listener (null when the listener is not configured, disabled,
+  // or failed to build).
+  private webhookQueue: FileWebhookQueue;
   private issueQueues = new IssueEventQueue();
   private inFlight = new InFlightRegistry();
   private webhookListener: WebhookListener | null = null;
 
   constructor(config: AgentConfig) {
     this.config = config;
+    this.webhookQueue = new FileWebhookQueue(
+      join(this.config.sessionsDir, "webhook-pending"),
+      join(this.config.sessionsDir, "webhook-processed.json")
+    );
   }
 
   // currentFlags reads openspec-agent.json from the repository root at the
@@ -242,6 +253,13 @@ export class Agent {
 
   async run(): Promise<void> {
     this.running = true;
+    // Startup recovery: handle any deliveries a previous run persisted to the
+    // pending folder but never processed (interruption, crash, restart).
+    try {
+      await this.recoverPendingWebhooks();
+    } catch (err) {
+      console.error("Webhook pending recovery error:", err);
+    }
     while (this.running) {
       const flags = this.currentFlags();
       await this.syncWebhookListener(flags);
@@ -283,7 +301,11 @@ export class Agent {
         owner: this.config.githubOwner,
         repo: this.config.githubRepo,
         maintainers: this.config.maintainers,
-        onDelivery: (delivery) => this.handleWebhookDelivery(delivery),
+        onDelivery: (delivery) => {
+          void this.handleWebhookDelivery(delivery).catch((err) =>
+            console.error("Webhook delivery handling error:", err)
+          );
+        },
         onConnectionError: (err) =>
           console.error(
             "Webhook listener connection failure; continuing with polling:",
@@ -317,31 +339,83 @@ export class Agent {
     }
   }
 
-  // handleWebhookDelivery enqueues an accepted delivery into its issue's
-  // queue, evaluates the cancellation guard against any in-flight action for
-  // that issue, and triggers the issue's queue drain. Queues are independent:
-  // this never blocks or cancels another issue's work, and the drain never
-  // runs concurrent cycles for the same issue.
-  private handleWebhookDelivery(delivery: WebhookDelivery): void {
-    const issueNumber = delivery.issueNumber;
-    this.issueQueues.enqueue(delivery);
+  // handleWebhookDelivery persists an accepted delivery into the durable
+  // pending folder first — so an interruption before or during processing
+  // never loses the update — then evaluates the cancellation guard against
+  // any in-flight action for the issue and schedules the queue drain. A
+  // delivery whose message id is already pending or processed is skipped
+  // (idempotent redelivery handling).
+  private async handleWebhookDelivery(delivery: WebhookDelivery): Promise<void> {
+    const queued = await this.webhookQueue.enqueue({
+      messageId: delivery.messageId,
+      timestamp: Date.now(),
+      delivery,
+    });
+    if (!queued) {
+      console.log(
+        `Webhook delivery ${delivery.messageId} for issue #${delivery.issueNumber} is already pending or processed; skipping (idempotent)`
+      );
+      return;
+    }
 
     // Cancellation guard: a newer update cancels the in-flight action for
     // this issue only when the session's issue number, branch, and head sha
     // all match current state; otherwise the update queues normally.
-    const branch = readBranchEvidence(this.config.repoPath, issueNumber);
-    const canceled = this.inFlight.requestCancellation(issueNumber, {
+    const branch = readBranchEvidence(this.config.repoPath, delivery.issueNumber);
+    const canceled = this.inFlight.requestCancellation(delivery.issueNumber, {
       branchExists: branch.exists,
       headSha: branch.localSha ?? branch.remoteSha,
     });
     if (canceled) {
       console.log(
-        `Webhook update for issue #${issueNumber} cancels the in-flight action (identifiers match)`
+        `Webhook update for issue #${delivery.issueNumber} cancels the in-flight action (identifiers match)`
       );
     }
 
+    this.scheduleWebhookDelivery(delivery);
+  }
+
+  // recoverPendingWebhooks scans the durable pending folder on startup and
+  // schedules every pending task for processing, oldest first. Items are
+  // marked processed once their cycle completes, so a restart never
+  // re-processes them.
+  private async recoverPendingWebhooks(): Promise<void> {
+    const pending: QueuedWebhookItem[] = await this.webhookQueue.listPending();
+    if (pending.length === 0) {
+      return;
+    }
+    console.log(
+      `Recovering ${pending.length} pending webhook delivery(ies) from the pending folder`
+    );
+    for (const item of pending) {
+      this.scheduleWebhookDelivery(item.delivery);
+    }
+  }
+
+  // scheduleWebhookDelivery enqueues a delivery into its issue's queue and
+  // drains it: one evidence-gated cycle per delivery, serial per issue, and
+  // the item is marked processed in the durable queue once its cycle
+  // completes. Queues are independent: this never blocks or cancels another
+  // issue's work, and the drain never runs concurrent cycles for one issue.
+  private scheduleWebhookDelivery(delivery: WebhookDelivery): void {
+    const issueNumber = delivery.issueNumber;
+    this.issueQueues.enqueue(delivery);
+
     void this.issueQueues
-      .processNext(issueNumber, async () => this.runWebhookCycle(issueNumber))
+      .processNext(issueNumber, async () => {
+        try {
+          await this.runWebhookCycle(issueNumber);
+        } finally {
+          try {
+            await this.webhookQueue.markProcessed(delivery.messageId);
+          } catch (err) {
+            console.error(
+              `Failed to mark webhook delivery ${delivery.messageId} processed:`,
+              err
+            );
+          }
+        }
+      })
       .catch((err) =>
         console.error(`Webhook cycle error for issue #${issueNumber}:`, err)
       );

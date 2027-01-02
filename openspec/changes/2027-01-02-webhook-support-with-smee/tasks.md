@@ -62,7 +62,7 @@
 
 ## 8. Review revisions — second round
 
-- [ ] 8.1 Make the webhook queue file-based and durable (review comment
+- [x] 8.1 Make the webhook queue file-based and durable (review comment
   5120463509): after a delivery passes the gates, persist it into a pending
   folder in the store (`<sessionsDir>/webhook-pending/`) as one file per
   message, carrying a timestamp (for sorting) and a message id (for

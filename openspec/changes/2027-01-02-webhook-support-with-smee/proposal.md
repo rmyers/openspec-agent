@@ -22,10 +22,12 @@ exactly what the agent cares about, and they arrive in real time.
 - **Actor authorization**: a validated delivery is only acted on when its
   actor is in the configured `MAINTAINERS` list — the same rule the polling
   path enforces.
-- **Per-issue queues and safe cancellation** (review revision): deliveries
-  queue per issue so events for different issues are handled independently; a
-  newer update for an issue cancels an in-flight action for it only when the
-  session's issue number, branch, and head sha all match current state.
+- **Durable per-issue queues and safe cancellation** (review revision):
+  deliveries are persisted to a file-based pending folder (timestamped for
+  ordering, message-id idempotent, recovered on startup) and queue per issue
+  so events for different issues are handled independently; a newer update
+  for an issue cancels an in-flight action for it only when the session's
+  issue number, branch, and head sha all match current state.
 - **Real-time wake-ups**: a valid, authorized delivery triggers an immediate
   evidence-gated poll/manager cycle instead of waiting for the next timer.
 - **Reduced polling**: the GraphQL poll loop drops from every 60s to a poll at
@@ -53,8 +55,8 @@ exactly what the agent cares about, and they arrive in real time.
 ### New Capabilities
 
 - `webhook-intake`: smee-client listener with signature validation,
-  maintainer-actor authorization, event filtering, per-issue queues, guarded
-  cancellation, and real-time wake-ups.
+  maintainer-actor authorization, event filtering, durable file-based
+  per-issue queues, guarded cancellation, and real-time wake-ups.
 
 ### Modified Capabilities
 
@@ -68,8 +70,9 @@ exactly what the agent cares about, and they arrive in real time.
 
 ## Impact
 
-- `src/` — new `webhook.ts` listener (gates, queues, cancellation),
-  `flags.ts` (repo-root location, webhook section), `agent.ts` loop wiring.
+- `src/` — new `webhook.ts` listener (gates) and `webhook-queue.ts` (durable
+  pending folder, per-issue queues, cancellation), `flags.ts` (repo-root
+  location, webhook section), `agent.ts` loop wiring.
 - `dashboard/server.js` — read `openspec-agent.json` from the repo root.
 - `package.json` — `smee-client` dependency; `openspec-agent.schema.json`
   extension.

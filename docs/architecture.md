@@ -248,11 +248,17 @@ action:
 3. **Actor gate** — the delivery actor must be in `MAINTAINERS`, the same
    authorization rule the polling path enforces.
 
-Surviving deliveries are enqueued into a **per-issue queue** keyed by issue
-number. Queues are independent: one issue's events never block, delay, or
-cancel another issue's, and the agent never runs concurrent manager cycles for
-the same issue. A valid delivery triggers an immediate evidence-gated poll
-cycle instead of waiting for the next timer.
+Surviving deliveries are first persisted into a **file-based pending folder**
+in the agent store (`<sessionsDir>/webhook-pending/`), one JSON file per
+message carrying a timestamp (for ordering) and a message id (for
+idempotency): on startup the main loop scans the folder and handles every
+pending task oldest first, items are marked processed once their cycle
+completes, and duplicate message ids are skipped — so an interruption never
+loses an update. Deliveries are then scheduled through a **per-issue queue**
+keyed by issue number. Queues are independent: one issue's events never
+block, delay, or cancel another issue's, and the agent never runs concurrent
+manager cycles for the same issue. A valid delivery triggers an immediate
+evidence-gated poll cycle instead of waiting for the next timer.
 
 **Cancellation of in-flight actions** is cooperative and guarded: a newer
 update for an issue cancels the in-flight action for it only when the

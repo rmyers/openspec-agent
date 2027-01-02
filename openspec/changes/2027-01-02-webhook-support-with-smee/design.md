@@ -18,10 +18,20 @@ gates before any agent action:
 3. **Scope gate** — only configured event types (issue/comment activity) on
    the configured repository are accepted.
 
-Surviving deliveries are enqueued into a **per-issue queue** keyed by issue
-number. Queues are independent: events for issue A never block, delay, or
-cancel events for issue B, and the agent never runs concurrent manager
-cycles for the same issue.
+Surviving deliveries are persisted into a **file-based pending queue in the
+agent store** before they are processed: each delivery is written to a pending
+folder (`<sessionsDir>/webhook-pending/`) as one JSON file carrying a
+timestamp (for ordering) and a message id (the `X-GitHub-Delivery` GUID, or a
+content-hash fallback for idempotency). On startup the main loop scans the
+pending folder and handles every pending task oldest first; items are marked
+processed once their cycle completes, and a delivery whose message id is
+already pending or processed is skipped — so an interruption never loses an
+update and never re-processes one.
+
+On top of the durable folder, deliveries are scheduled through a **per-issue
+queue** keyed by issue number. Queues are independent: events for issue A
+never block, delay, or cancel events for issue B, and the agent never runs
+concurrent manager cycles for the same issue.
 
 ### Cancellation of in-flight actions
 

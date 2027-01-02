@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, createHash, timingSafeEqual } from "node:crypto";
 
 /**
  * Webhook intake: an smee-client listener that receives GitHub webhook
@@ -19,6 +19,12 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 export const RELEVANT_EVENTS: readonly string[] = ["issues", "issue_comment"];
 
 export interface WebhookDelivery {
+  /**
+   * Stable idempotency key for the delivery: the GitHub delivery GUID
+   * (`X-GitHub-Delivery`) when present, otherwise a content hash of the raw
+   * body. The durable queue uses it to skip redeliveries.
+   */
+  messageId: string;
   /** GitHub event name (X-GitHub-Event), e.g. "issues" or "issue_comment". */
   event: string;
   /** Login of the account that triggered the delivery. */
@@ -154,6 +160,23 @@ export function extractIssueNumber(payload: unknown): number | null {
  * actor gates and returns the decision. Accepted deliveries carry the parsed
  * delivery; every other outcome carries the reason for the log.
  */
+/**
+ * deriveMessageId produces the stable idempotency key for a delivery: the
+ * GitHub delivery GUID (`X-GitHub-Delivery`) when present, otherwise a sha256
+ * hash of the raw body — identical redeliveries hash identically, so the
+ * durable queue can dedupe them.
+ */
+export function deriveMessageId(
+  headers: Record<string, string>,
+  rawBody: string
+): string {
+  const delivery = headers["x-github-delivery"];
+  if (typeof delivery === "string" && delivery.length > 0) {
+    return delivery;
+  }
+  return createHash("sha256").update(rawBody, "utf8").digest("hex").slice(0, 32);
+}
+
 export function evaluateDelivery(
   message: string,
   options: DeliveryGateOptions
@@ -199,7 +222,13 @@ export function evaluateDelivery(
   return {
     status: "accepted",
     reason: "signature, scope, and actor gates passed",
-    delivery: { event, actor, issueNumber, payload },
+    delivery: {
+      messageId: deriveMessageId(headers, rawBody),
+      event,
+      actor,
+      issueNumber,
+      payload,
+    },
   };
 }
 
