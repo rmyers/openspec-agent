@@ -255,4 +255,4 @@ agent never has direct access to secrets.
 - [Usage Guide](usage.md) — full configuration reference, GitHub setup, and
   troubleshooting
 - [Architecture](architecture.md) — system design and implementation details
-- [openspec-agent.json](flags.md) — the polling and webhook control surface
+- [openspec-agent.json](flags.md) — the feature flag and poll frequency control surface

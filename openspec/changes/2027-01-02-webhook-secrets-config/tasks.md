@@ -19,7 +19,7 @@
 
 ## 3. Deployment and documentation
 
-- [ ] 3.1 Pass `WEBHOOK_SMEE_URL` / `WEBHOOK_SECRET` through
+- [x] 3.1 Pass `WEBHOOK_SMEE_URL` / `WEBHOOK_SECRET` through
   `docker-compose.yml` (empty default = disabled); update `docs/flags.md`,
   `docs/architecture.md`, and `README.md` to describe env-based webhook
   configuration and drop the mounted-file workaround; record the change in

@@ -15,6 +15,12 @@ services:
       - GH_TOKEN=proxy-injected
       - MODEL_NAME=${MODEL_NAME:-}
       - SMALL_MODEL_NAME=${SMALL_MODEL_NAME:-}
+      # Webhook intake via smee (optional). WEBHOOK_SECRET is sensitive:
+      # provide it through the deployment environment, never in a committed
+      # file. When either value is missing or empty, the listener stays off
+      # and the agent runs on polling alone.
+      - WEBHOOK_SMEE_URL=${WEBHOOK_SMEE_URL:-}
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
       - REPO_PATH=/app/repo
       - SESSIONS_DIR=/app/.pi/sessions
       - GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-rmyers-agent}

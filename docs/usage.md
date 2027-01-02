@@ -284,22 +284,25 @@ timestamps only, never bodies)
 A corrupt or missing state file never breaks the view: it reports what it can
 see.
 
-### Controlling polling and webhooks via openspec-agent.json
+### Controlling polling and webhooks
 
-`openspec-agent.json` at the repository root is the single control surface for
-agent behavior: feature toggles, the poll frequency override, and the webhook
-intake settings. The polling loop reads it first each cycle, so changes take
-effect without a redeploy or restart. See [openspec-agent.json: polling and
-webhook control surface](flags.md) for the full contract; the quick version:
+`openspec-agent.json` at the repository root is the control surface for agent
+behavior: feature toggles and the poll frequency override. Webhook intake
+settings come from the `WEBHOOK_SMEE_URL` and `WEBHOOK_SECRET` environment
+variables, read once at startup. The polling loop reads the config file first
+each cycle, so flag and frequency changes take effect without a redeploy or
+restart. See [openspec-agent.json: feature flag and poll frequency control
+surface](flags.md) for the full contract; the quick version:
 
 - **Enable/disable a feature**: set it to `false` under `features` (a feature
   not listed is enabled). The built-in `webhook` flag gates the smee listener.
 - **Adjust poll frequency**: set `pollIntervalMs` (integer milliseconds; `0`
   disables polling entirely). Omit it to fall back to the configured
   `POLL_INTERVAL`.
-- **Configure webhooks**: set `webhook.smeeUrl` (your smee tunnel URL) and
-  `webhook.webhookSecret` (the shared secret GitHub uses to sign deliveries).
-  When either is missing, the agent runs on polling alone.
+- **Configure webhooks**: set `WEBHOOK_SMEE_URL` (your smee tunnel URL) and
+  `WEBHOOK_SECRET` (the shared secret GitHub uses to sign deliveries) in the
+  container environment. When either is missing or empty, the agent runs on
+  polling alone.
 
 ```bash
 docker compose exec agent sh -c 'cat > /app/repo/openspec-agent.json <<EOF
@@ -308,32 +311,32 @@ docker compose exec agent sh -c 'cat > /app/repo/openspec-agent.json <<EOF
     "status-dashboard": true,
     "webhook": true
   },
-  "pollIntervalMs": 3600000,
-  "webhook": {
-    "smeeUrl": "https://smee.io/your-channel",
-    "webhookSecret": "your-webhook-secret"
-  }
+  "pollIntervalMs": 3600000
 }
 EOF'
 ```
 
-**Webhook setup**: create a channel at [smee.io](https://smee.io), point your
-GitHub repository's webhook at the channel URL with `content-type:
-application/json` and the same secret, and select only the **Issues** and
-**Issue comments** events. The agent verifies every delivery's
-`X-Hub-Signature-256` signature, authorizes the actor against `MAINTAINERS`,
-and triggers an immediate evidence-gated cycle; deliveries are queued per
-issue, and a newer update cancels an in-flight action for that issue only when
-the session's issue, branch, and head sha all match.
+**Webhook setup**: create a channel at [smee.io](https://smee.io), set
+`WEBHOOK_SMEE_URL` to the channel URL and `WEBHOOK_SECRET` to your secret in
+the deployment environment, and point your GitHub repository's webhook at the
+channel URL with `content-type: application/json` and the same secret, and
+select only the **Issues** and **Issue comments** events. The agent verifies
+every delivery's `X-Hub-Signature-256` signature, authorizes the actor
+against `MAINTAINERS`, and triggers an immediate evidence-gated cycle;
+deliveries are queued per issue, and a newer update cancels an in-flight
+action for that issue only when the session's issue, branch, and head sha all
+match.
 
-**Secret handling**: `webhook.webhookSecret` is sensitive — keep it out of
-version control. Provide the file via a mounted/overridden copy at deploy time
-if your deployment must not commit it.
+**Secret handling**: `WEBHOOK_SECRET` is sensitive — provide it through the
+deployment environment (compose `.env` / orchestrator secrets) and never
+commit it. A `webhook` section left over in `openspec-agent.json` from the
+previous layout is ignored with a warning naming the new environment
+variables.
 
 A missing or malformed file (unparsable JSON, wrong shape, or an invalid poll
 interval) falls back to defaults — all features on, the configured
-`POLL_INTERVAL`, and no webhook listener — with a warning logged. The config
-layer can never wedge the agent.
+`POLL_INTERVAL` — with a warning logged. The config layer can never wedge the
+agent.
 
 ## Workflow
 
