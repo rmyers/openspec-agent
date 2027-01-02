@@ -79,4 +79,6 @@ exactly what the agent cares about, and they arrive in real time.
 
 ## Approval
 
-- status: pending
+- status: accepted
+- accepted-by: rmyers
+- date: 2027-01-02
