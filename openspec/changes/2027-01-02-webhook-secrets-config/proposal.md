@@ -87,4 +87,6 @@ time — an awkward workaround that env vars solve natively.
 
 ## Approval
 
-- status: pending
+- status: accepted
+- accepted-by: rmyers
+- date: 2027-01-02
