@@ -1,13 +1,48 @@
 # Spec Delta
 
+## MODIFIED Requirements
+
+### Requirement: flags.json is the single control surface for polling behavior
+The system SHALL treat `flags.json` at the repository root as the single
+control surface for polling and webhook behavior: feature enable/disable
+flags, poll frequency overrides, and webhook intake settings
+(`webhook.smeeUrl`, `webhook.webhookSecret`), read by the polling agent at
+the top of each cycle before any other work. End users SHALL be able to set
+these values by editing the file, with no environment variables required.
+
+#### Scenario: Flags read before each cycle
+- **GIVEN** the polling agent is about to run a cycle
+- **WHEN** the cycle starts
+- **THEN** the agent reads the repo-root `flags.json` first and applies its
+  feature, frequency, and webhook settings before collecting evidence
+
+#### Scenario: Frequency override applied
+- **GIVEN** `flags.json` specifies a poll frequency in milliseconds
+- **WHEN** the next cycle is scheduled
+- **THEN** the agent waits the overridden interval instead of the default
+  `POLL_INTERVAL`
+
+#### Scenario: Webhook settings read from the config file
+- **GIVEN** `flags.json` at the repository root contains a `webhook` section
+  with `smeeUrl` and `webhookSecret`
+- **WHEN** the agent starts or reads flags
+- **THEN** the webhook listener is configured from the file, with no
+  environment variables involved
+
+#### Scenario: Missing file falls back to defaults
+- **GIVEN** the repository root has no `flags.json`, or it is malformed
+- **WHEN** the agent starts
+- **THEN** it logs a warning and runs with default flags (all features on,
+  configured poll interval) and no webhook listener
+
 ## ADDED Requirements
 
 ### Requirement: Webhook feature flag
-The system SHALL support a `webhook` feature flag in `flags.json` (default
-on). When the flag is off, the webhook listener SHALL NOT run and incoming
-deliveries SHALL be ignored, leaving the agent on the polling loop; the flag
-SHALL be re-read each cycle like existing flags so it can be toggled without
-a restart.
+The system SHALL support a `webhook` feature flag in the repo-root
+`flags.json` config file (default on). When the flag is off, the webhook
+listener SHALL NOT run and incoming deliveries SHALL be ignored, leaving the
+agent on the polling loop; the flag SHALL be re-read each cycle like existing
+flags so it can be toggled without a restart.
 
 #### Scenario: Webhook flag disabled
 - **GIVEN** `flags.json` sets the `webhook` feature to off
