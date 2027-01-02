@@ -2,7 +2,7 @@
 
 ## 1. Config file and dependency
 
-- [ ] 1.1 Add `smee-client` as a dependency; rename/move the flags control
+- [x] 1.1 Add `smee-client` as a dependency; rename/move the flags control
   surface from the sessions-directory `flags.json` to repo-root
   `openspec-agent.json` (`src/flags.ts`); extend `parseFlags`/`loadFlags` and
   the schema (`openspec-agent.schema.json`, renamed from `flags.schema.json`)

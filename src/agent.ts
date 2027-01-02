@@ -223,11 +223,12 @@ export class Agent {
     this.config = config;
   }
 
-  // currentFlags reads flags.json at the top of each cycle so toggle and
-  // frequency changes take effect without a restart. A missing or malformed
-  // file falls back to defaults (all features on, configured poll interval).
+  // currentFlags reads openspec-agent.json from the repository root at the
+  // top of each cycle so toggle, frequency, and webhook changes take effect
+  // without a restart. A missing or malformed file falls back to defaults
+  // (all features on, configured poll interval, no webhook listener).
   private currentFlags(): PollingFlags {
-    return loadFlags(this.config.sessionsDir, this.config.pollIntervalMs);
+    return loadFlags(this.config.repoPath, this.config.pollIntervalMs);
   }
 
   async run(): Promise<void> {
@@ -607,7 +608,7 @@ export function createAgent(config?: Partial<AgentConfig>): Agent {
     githubRepo: "",
     maintainers: [],
     sessionsDir: ".pi/sessions",
-    pollIntervalMs: 60_000,
+    pollIntervalMs: 3_600_000,
     proxyUrl: "http://proxy:8080",
     ...config,
   };
