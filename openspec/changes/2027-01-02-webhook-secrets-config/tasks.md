@@ -27,6 +27,6 @@
 
 ## 4. Environment example file
 
-- [ ] 4.1 Add `WEBHOOK_SMEE_URL` and `WEBHOOK_SECRET` to `.env.example` at
+- [x] 4.1 Add `WEBHOOK_SMEE_URL` and `WEBHOOK_SECRET` to `.env.example` at
   the repo root, with comments explaining their purpose and that
   `WEBHOOK_SECRET` is sensitive and must not be committed
