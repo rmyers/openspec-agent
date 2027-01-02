@@ -33,7 +33,7 @@
 
 ## 4. Agent loop wiring
 
-- [ ] 4.1 Wire the listener into `src/agent.ts`: start it when configured and
+- [x] 4.1 Wire the listener into `src/agent.ts`: start it when configured and
   the `webhook` feature flag is on; a valid authorized delivery triggers an
   immediate evidence-gated `pollOnce()` via the issue's queue; stop it cleanly
   on shutdown; log connection failures and degrade to the (now hourly)

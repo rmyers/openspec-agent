@@ -17,6 +17,7 @@ import {
 import {
   effectiveWaitMs,
   isFeatureEnabled,
+  isWebhookConfigured,
   loadFlags,
   type PollingFlags,
 } from "./flags.js";
@@ -50,6 +51,8 @@ import {
   buildWorkerSystemPrompt,
   createWorkerSystemPromptExtension,
 } from "./worker.js";
+import { WebhookListener, type WebhookDelivery } from "./webhook.js";
+import { InFlightRegistry, IssueEventQueue } from "./webhook-queue.js";
 
 export interface Issue {
   number: number;
@@ -218,6 +221,12 @@ export class Agent {
   private config: AgentConfig;
   private running = false;
   private agentLogin: string | null = null;
+  // Webhook intake state: per-issue delivery queues, the in-flight registry
+  // backing the cancellation guard, and the smee listener (null when the
+  // listener is not configured, disabled, or failed to build).
+  private issueQueues = new IssueEventQueue();
+  private inFlight = new InFlightRegistry();
+  private webhookListener: WebhookListener | null = null;
 
   constructor(config: AgentConfig) {
     this.config = config;
@@ -235,6 +244,7 @@ export class Agent {
     this.running = true;
     while (this.running) {
       const flags = this.currentFlags();
+      await this.syncWebhookListener(flags);
       if (flags.pollIntervalMs > 0 && isFeatureEnabled(flags, "polling")) {
         try {
           await this.pollOnce();
@@ -248,10 +258,117 @@ export class Agent {
       }
       await new Promise((resolve) => setTimeout(resolve, effectiveWaitMs(flags)));
     }
+    await this.stopWebhookListener();
   }
 
   stop(): void {
     this.running = false;
+    // Best-effort clean shutdown of the webhook listener; the run loop also
+    // stops it when it exits.
+    void this.stopWebhookListener();
+  }
+
+  // syncWebhookListener starts the smee listener when the config file
+  // configures it and the `webhook` feature flag is on, and stops it when
+  // either turns off. The listener is re-evaluated every cycle so toggles
+  // apply without a restart. Connection failures are logged inside the
+  // listener and never crash the agent: polling keeps running.
+  private async syncWebhookListener(flags: PollingFlags): Promise<void> {
+    const desired =
+      isWebhookConfigured(flags) && isFeatureEnabled(flags, "webhook");
+    if (desired && this.webhookListener === null) {
+      const listener = new WebhookListener({
+        smeeUrl: flags.webhook.smeeUrl as string,
+        webhookSecret: flags.webhook.webhookSecret as string,
+        owner: this.config.githubOwner,
+        repo: this.config.githubRepo,
+        maintainers: this.config.maintainers,
+        onDelivery: (delivery) => this.handleWebhookDelivery(delivery),
+        onConnectionError: (err) =>
+          console.error(
+            "Webhook listener connection failure; continuing with polling:",
+            err
+          ),
+      });
+      this.webhookListener = listener;
+      try {
+        await listener.start();
+      } catch (err) {
+        // start() swallows connection failures internally; a throw here means
+        // the listener could not be built at all. Degrade to polling.
+        console.error("Webhook listener failed to start:", err);
+        this.webhookListener = null;
+      }
+    } else if (!desired && this.webhookListener !== null) {
+      await this.stopWebhookListener();
+    }
+  }
+
+  private async stopWebhookListener(): Promise<void> {
+    if (this.webhookListener === null) {
+      return;
+    }
+    const listener = this.webhookListener;
+    this.webhookListener = null;
+    try {
+      await listener.stop();
+    } catch (err) {
+      console.error("Webhook listener failed to stop cleanly:", err);
+    }
+  }
+
+  // handleWebhookDelivery enqueues an accepted delivery into its issue's
+  // queue, evaluates the cancellation guard against any in-flight action for
+  // that issue, and triggers the issue's queue drain. Queues are independent:
+  // this never blocks or cancels another issue's work, and the drain never
+  // runs concurrent cycles for the same issue.
+  private handleWebhookDelivery(delivery: WebhookDelivery): void {
+    const issueNumber = delivery.issueNumber;
+    this.issueQueues.enqueue(delivery);
+
+    // Cancellation guard: a newer update cancels the in-flight action for
+    // this issue only when the session's issue number, branch, and head sha
+    // all match current state; otherwise the update queues normally.
+    const branch = readBranchEvidence(this.config.repoPath, issueNumber);
+    const canceled = this.inFlight.requestCancellation(issueNumber, {
+      branchExists: branch.exists,
+      headSha: branch.localSha ?? branch.remoteSha,
+    });
+    if (canceled) {
+      console.log(
+        `Webhook update for issue #${issueNumber} cancels the in-flight action (identifiers match)`
+      );
+    }
+
+    void this.issueQueues
+      .processNext(issueNumber, async () => this.runWebhookCycle(issueNumber))
+      .catch((err) =>
+        console.error(`Webhook cycle error for issue #${issueNumber}:`, err)
+      );
+  }
+
+  // runWebhookCycle runs one evidence-gated cycle for a webhook update: it
+  // records the in-flight identifiers, checks cooperative cancellation at the
+  // cycle's safe point, and runs the evidence-gated poll. The queued update
+  // drives the next cycle when the current one was canceled.
+  private async runWebhookCycle(issueNumber: number): Promise<void> {
+    if (this.inFlight.isCancellationRequested(issueNumber)) {
+      this.inFlight.end(issueNumber);
+      console.log(
+        `Webhook cycle for issue #${issueNumber} canceled by a newer update`
+      );
+      return;
+    }
+    const branch = readBranchEvidence(this.config.repoPath, issueNumber);
+    const headSha = branch.localSha ?? branch.remoteSha ?? "";
+    this.inFlight.begin(issueNumber, `issue-${issueNumber}`, headSha);
+    try {
+      await this.pollOnce(
+        () => this.inFlight.isCancellationRequested(issueNumber)
+      );
+    } finally {
+      this.inFlight.end(issueNumber);
+    }
   }
 
   // pollOnce runs one evidence-gated cycle: collect the deterministic
@@ -261,8 +378,11 @@ export class Agent {
   // (currentEvidence), and the manager compares them to decide every action —
   // delegations, waits, and post-merge cleanup targets alike. The observed
   // evidence is written before the manager cycle so manager-written wake-up
-  // signals persist until the next poll's rewrite.
-  private async pollOnce(): Promise<void> {
+  // signals persist until the next poll's rewrite. When shouldAbort is
+  // provided, the cycle checks it at its safe point (after evidence
+  // collection, before the manager cycle) and stops there when a newer
+  // update has canceled it.
+  private async pollOnce(shouldAbort?: () => boolean): Promise<void> {
     const agentLogin = await this.resolveAgentLogin();
     const { evidence: fresh, branches } = this.collectEvidence();
 
@@ -282,6 +402,16 @@ export class Agent {
     }
 
     console.log(`Poll fired: ${decision.reasons.join("; ")}`);
+
+    // Safe point: a newer webhook update may have canceled this cycle
+    // cooperatively; the queued update drives the next cycle instead.
+    if (shouldAbort !== undefined && shouldAbort()) {
+      console.log(
+        "Poll cycle canceled by a newer update; the queued update drives the next cycle"
+      );
+      writeEvidenceFile(evidencePath, fresh);
+      return;
+    }
 
     const memoryPath = memoryFilePath(this.config.sessionsDir);
     seedMemoryFile(memoryPath);
