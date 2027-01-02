@@ -23,7 +23,7 @@
 
 ## 3. Per-issue queues and cancellation
 
-- [ ] 3.1 Implement per-issue delivery queues keyed by issue number so events
+- [x] 3.1 Implement per-issue delivery queues keyed by issue number so events
   for different issues are handled independently and never run concurrent
   manager cycles for the same issue; implement the cancellation guard: a newer
   update for an issue cancels an in-flight action for it only when the
