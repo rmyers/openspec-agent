@@ -60,6 +60,23 @@
   and `openspec validate 2027-01-02-webhook-support-with-smee --strict`;
   verify all pass
 
+## 8. Review revisions — second round
+
+- [ ] 8.1 Make the webhook queue file-based and durable (review comment
+  5120463509): after a delivery passes the gates, persist it into a pending
+  folder in the store (`<sessionsDir>/webhook-pending/`) as one file per
+  message, carrying a timestamp (for sorting) and a message id (for
+  idempotency); on startup the main loop scans the pending folder and handles
+  every pending task in timestamp order; a delivery whose message id is
+  already pending or already processed is skipped; items are marked processed
+  once their cycle completes. Update the `webhook-intake` spec delta and
+  `design.md`; add tests covering persistence across restart, startup
+  recovery, timestamp ordering, and message-id idempotency
+- [ ] 8.2 Fix missing trailing newlines across the branch diff (review comment
+  5120473326) and verify the full suite runs clean before pushing:
+  `npm run build`, `npm run lint`, `npm run typecheck`, `npm test`, dashboard
+  tests, and `openspec validate --all --strict`
+
 ## Workflow follow-up
 
 - Archive the change after the project's review requirements are satisfied.
