@@ -2,7 +2,7 @@
 
 ## 1. Config file sheds the webhook section
 
-- [ ] 1.1 Remove `WebhookConfig` and the `webhook` section from
+- [x] 1.1 Remove `WebhookConfig` and the `webhook` section from
   `src/flags.ts`: `parseFlags` ignores a leftover `webhook` key with a
   warning naming `WEBHOOK_SMEE_URL` / `WEBHOOK_SECRET`; drop the section
   from `openspec-agent.schema.json`; update `src/test/flags.test.ts` for

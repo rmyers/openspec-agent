@@ -10,7 +10,6 @@ import {
   defaultFlags,
   effectiveWaitMs,
   isFeatureEnabled,
-  isWebhookConfigured,
   loadFlags,
   parseFlags,
 } from "../flags.js";
@@ -36,7 +35,6 @@ describe("openspec-agent.json loader", () => {
         assert.deepStrictEqual(flags, defaultFlags(DEFAULT_INTERVAL));
         assert.strictEqual(flags.pollIntervalMs, DEFAULT_INTERVAL);
         assert.deepStrictEqual(flags.features, {});
-        assert.deepStrictEqual(flags.webhook, {});
       } finally {
         rmSync(empty, { recursive: true, force: true });
       }
@@ -119,62 +117,46 @@ describe("openspec-agent.json loader", () => {
     });
   });
 
-  describe("webhook section", () => {
-    it("parses smeeUrl and webhookSecret", () => {
-      const flags = parseFlags(
-        JSON.stringify({
-          webhook: {
-            smeeUrl: "https://smee.io/abc123",
-            webhookSecret: "s3cret",
-          },
-        }),
-        DEFAULT_INTERVAL
+  describe("leftover webhook section", () => {
+    it("ignores a leftover webhook section and warns about the new env vars", () => {
+      const warnings: string[] = [];
+      const originalError = console.error;
+      console.error = (message?: unknown) => {
+        warnings.push(String(message));
+      };
+      let flags;
+      try {
+        flags = parseFlags(
+          JSON.stringify({
+            features: { dashboard: false },
+            pollIntervalMs: 5_000,
+            webhook: {
+              smeeUrl: "https://smee.io/abc123",
+              webhookSecret: "s3cret",
+            },
+          }),
+          DEFAULT_INTERVAL
+        );
+      } finally {
+        console.error = originalError;
+      }
+      // The rest of the file still applies; the webhook section is ignored.
+      assert.strictEqual(flags.pollIntervalMs, 5_000);
+      assert.strictEqual(isFeatureEnabled(flags, "dashboard"), false);
+      assert.ok(
+        warnings.some(
+          (w) => w.includes("WEBHOOK_SMEE_URL") && w.includes("WEBHOOK_SECRET")
+        ),
+        `expected a migration warning naming the new env vars; got: ${warnings.join(" | ")}`
       );
-      assert.strictEqual(flags.webhook.smeeUrl, "https://smee.io/abc123");
-      assert.strictEqual(flags.webhook.webhookSecret, "s3cret");
-      assert.ok(isWebhookConfigured(flags));
     });
 
-    it("an absent webhook section means no listener is configured", () => {
-      const flags = parseFlags("{}", DEFAULT_INTERVAL);
-      assert.deepStrictEqual(flags.webhook, {});
-      assert.strictEqual(isWebhookConfigured(flags), false);
-    });
-
-    it("an incomplete webhook section is not configured", () => {
-      const onlyUrl = parseFlags(
-        JSON.stringify({ webhook: { smeeUrl: "https://smee.io/abc" } }),
-        DEFAULT_INTERVAL
-      );
-      assert.strictEqual(onlyUrl.webhook.smeeUrl, "https://smee.io/abc");
-      assert.strictEqual(onlyUrl.webhook.webhookSecret, undefined);
-      assert.strictEqual(isWebhookConfigured(onlyUrl), false);
-
-      const onlySecret = parseFlags(
-        JSON.stringify({ webhook: { webhookSecret: "s3cret" } }),
-        DEFAULT_INTERVAL
-      );
-      assert.strictEqual(onlySecret.webhook.smeeUrl, undefined);
-      assert.strictEqual(isWebhookConfigured(onlySecret), false);
-    });
-
-    it("ignores invalid webhook values with a warning", () => {
-      const flags = parseFlags(
-        JSON.stringify({
-          webhook: { smeeUrl: "", webhookSecret: 42, extra: "x" },
-        }),
-        DEFAULT_INTERVAL
-      );
-      assert.deepStrictEqual(flags.webhook, {});
-      assert.strictEqual(isWebhookConfigured(flags), false);
-    });
-
-    it("ignores a non-object webhook section", () => {
+    it("ignores a non-object webhook section without failing", () => {
       const flags = parseFlags(
         JSON.stringify({ webhook: "https://smee.io/abc" }),
         DEFAULT_INTERVAL
       );
-      assert.deepStrictEqual(flags.webhook, {});
+      assert.deepStrictEqual(flags, defaultFlags(DEFAULT_INTERVAL));
     });
   });
 
