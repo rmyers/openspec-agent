@@ -40,6 +40,7 @@ services:
     container_name: openspec-dashboard
     environment:
       - SESSIONS_DIR=/app/.pi/sessions
+      - REPO_PATH=/app/repo
       - POLL_INTERVAL=${POLL_INTERVAL:-3600000}
       - DASHBOARD_PORT=3001
       - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD}
@@ -49,6 +50,8 @@ services:
     volumes:
       # Read-only: the dashboard is a pure reader of the agent's session state.
       - pi-sessions:/app/.pi/sessions:ro
+      # Read-only: the dashboard reads the repo-root openspec-agent.json config.
+      - repo-data:/app/repo:ro
     networks:
       - openspec-network
     restart: unless-stopped

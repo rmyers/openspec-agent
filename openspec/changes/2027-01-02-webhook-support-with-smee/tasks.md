@@ -41,7 +41,7 @@
 
 ## 5. Flags support
 
-- [ ] 5.1 Add a `webhook` feature flag to `src/flags.ts` and
+- [x] 5.1 Add a `webhook` feature flag to `src/flags.ts` and
   `openspec-agent.schema.json` (default on; when off, the listener does not
   start and deliveries are ignored); update the status dashboard
   (`dashboard/server.js`) to read `openspec-agent.json` from the repo root;

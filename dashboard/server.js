@@ -1,25 +1,27 @@
 // Read-only status API for the openspec-agent dashboard.
 //
 // This server runs in its own container, separate from the agent polling loop.
-// It only READS the agent's session state files (evidence.json, flags.json,
-// memory.md, and per-issue session directories) and serves a static vanilla-JS
-// page. It never imports agent code and never writes state: the sessions
-// volume is mounted read-only in docker-compose.yml.
+// It only READS the agent's session state files (evidence.json, memory.md,
+// per-issue session directories) and the repo-root openspec-agent.json config
+// file, and serves a static vanilla-JS page. It never imports agent code and
+// never writes state: the sessions volume is mounted read-only in
+// docker-compose.yml.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import express from "express";
 import crypto from "node:crypto";
 
 const SESSIONS_DIR = process.env.SESSIONS_DIR || "/app/.pi/sessions";
+const REPO_PATH = process.env.REPO_PATH || "/app/repo";
 const DEFAULT_POLL_INTERVAL_MS = Number.parseInt(
-  process.env.POLL_INTERVAL || "60000",
+  process.env.POLL_INTERVAL || "3600000",
   10
 );
 const PORT = Number.parseInt(process.env.DASHBOARD_PORT || "3001", 10);
 const RECENT_ACTIVITY_LIMIT = 20;
 
 const EVIDENCE_FILE_NAME = "evidence.json";
-const FLAGS_FILE_NAME = "flags.json";
+const CONFIG_FILE_NAME = "openspec-agent.json";
 
 // Read the expected password from the environment. Fail closed if missing or empty.
 const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || "";
@@ -56,18 +58,19 @@ function fileMtimeIso(path) {
 }
 
 // readPollIntervalMs resolves the current poll interval the same way the agent
-// does: flags.json wins when present and valid, otherwise the configured
-// default. Read-only: the dashboard never writes flags.json.
-function readPollIntervalMs(sessionsDir, fallbackMs) {
-  const flags = readJsonFile(join(sessionsDir, FLAGS_FILE_NAME));
+// does: openspec-agent.json at the repository root wins when present and
+// valid, otherwise the configured default. Read-only: the dashboard never
+// writes the config file.
+function readPollIntervalMs(repoPath, fallbackMs) {
+  const config = readJsonFile(join(repoPath, CONFIG_FILE_NAME));
   if (
-    typeof flags === "object" &&
-    flags !== null &&
-    typeof flags.pollIntervalMs === "number" &&
-    Number.isInteger(flags.pollIntervalMs) &&
-    flags.pollIntervalMs >= 0
+    typeof config === "object" &&
+    config !== null &&
+    typeof config.pollIntervalMs === "number" &&
+    Number.isInteger(config.pollIntervalMs) &&
+    config.pollIntervalMs >= 0
   ) {
-    return flags.pollIntervalMs;
+    return config.pollIntervalMs;
   }
   return fallbackMs;
 }
@@ -228,7 +231,7 @@ export function buildStatus(sessionsDir) {
   return {
     generatedAt: new Date().toISOString(),
     lastPollTime: fileMtimeIso(evidencePath),
-    pollIntervalMs: readPollIntervalMs(sessionsDir, DEFAULT_POLL_INTERVAL_MS),
+    pollIntervalMs: readPollIntervalMs(REPO_PATH, DEFAULT_POLL_INTERVAL_MS),
     activeIssues,
     recentActivity: collectComments(evidence),
   };

@@ -106,6 +106,17 @@ describe("openspec-agent.json loader", () => {
       );
       assert.strictEqual(isFeatureEnabled(flags, "dashboard"), false);
     });
+
+    it("the webhook feature flag defaults to on and can be turned off", () => {
+      const defaults = parseFlags("{}", DEFAULT_INTERVAL);
+      assert.strictEqual(isFeatureEnabled(defaults, "webhook"), true);
+
+      const off = parseFlags(
+        JSON.stringify({ features: { webhook: false } }),
+        DEFAULT_INTERVAL
+      );
+      assert.strictEqual(isFeatureEnabled(off, "webhook"), false);
+    });
   });
 
   describe("webhook section", () => {
