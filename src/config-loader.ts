@@ -53,7 +53,7 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv): AgentConfig {
   const maintainers = maintainersStr.split(",").map((m) => m.trim());
 
   const pollIntervalStr = env.POLL_INTERVAL;
-  const pollIntervalMs = pollIntervalStr ? parseInt(pollIntervalStr, 10) : 60_000;
+  const pollIntervalMs = pollIntervalStr ? parseInt(pollIntervalStr, 10) : 3_600_000;
 
   const proxyUrl = env.PROXY_URL || "http://proxy:8080";
 

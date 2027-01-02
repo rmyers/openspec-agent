@@ -20,8 +20,8 @@ GITHUB_REPO=your-repo
 # Comma-separated list of maintainer usernames (who can trigger workflows)
 MAINTAINERS=alice,bob,carol
 
-# Poll interval in milliseconds (default: 60000 = 1 minute)
-POLL_INTERVAL=60000
+# Poll interval in milliseconds (default: 3600000 = 1 hour)
+POLL_INTERVAL=3600000
 
 # Proxy URL for credential injection (default: http://proxy:8080)
 PROXY_URL=http://proxy:8080
@@ -48,7 +48,7 @@ SMALL_MODEL_NAME=claude-haiku-4-5
 | `GITHUB_OWNER` | Yes | - | GitHub repository owner |
 | `GITHUB_REPO` | Yes | - | GitHub repository name |
 | `MAINTAINERS` | Yes | - | Comma-separated list of authorized usernames |
-| `POLL_INTERVAL` | No | `60000` | Polling interval in milliseconds |
+| `POLL_INTERVAL` | No | `3600000` | Polling interval in milliseconds |
 | `PROXY_URL` | No | `http://proxy:8080` | Proxy service endpoint |
 | `LLM_API_URL` | Yes* | - | LLM provider API endpoint (*proxy only) |
 | `LLM_API_KEY` | Yes* | - | LLM provider API key (*proxy only) |
@@ -275,7 +275,7 @@ session state files via `GET /api/status`:
 
 - **Last poll time** — when the agent last rewrote its evidence file
 - **Current poll interval** — the effective interval in force, including any
-  `flags.json` override
+  `openspec-agent.json` override
 - **Active issues** — issues with an open (unmerged) PR or a tracked issue
   branch, with labels and PR state
 - **Recent activity** — the newest 20 issue/PR comments (authors and
@@ -284,35 +284,56 @@ timestamps only, never bodies)
 A corrupt or missing state file never breaks the view: it reports what it can
 see.
 
-### Controlling polling via flags.json
+### Controlling polling and webhooks via openspec-agent.json
 
-`flags.json` in the shared sessions directory (`<SESSIONS_DIR>/flags.json`,
-e.g. `/app/.pi/sessions/flags.json`) is the single control surface for
-polling behavior. The polling loop reads it first each cycle, so changes take
-effect without a redeploy or restart. See [flags.json: polling control
-surface](flags.md) for the full contract; the quick version:
+`openspec-agent.json` at the repository root is the single control surface for
+agent behavior: feature toggles, the poll frequency override, and the webhook
+intake settings. The polling loop reads it first each cycle, so changes take
+effect without a redeploy or restart. See [openspec-agent.json: polling and
+webhook control surface](flags.md) for the full contract; the quick version:
 
 - **Enable/disable a feature**: set it to `false` under `features` (a feature
-  not listed is enabled).
+  not listed is enabled). The built-in `webhook` flag gates the smee listener.
 - **Adjust poll frequency**: set `pollIntervalMs` (integer milliseconds; `0`
   disables polling entirely). Omit it to fall back to the configured
   `POLL_INTERVAL`.
+- **Configure webhooks**: set `webhook.smeeUrl` (your smee tunnel URL) and
+  `webhook.webhookSecret` (the shared secret GitHub uses to sign deliveries).
+  When either is missing, the agent runs on polling alone.
 
 ```bash
-docker compose exec agent sh -c 'cat > /app/.pi/sessions/flags.json <<EOF
+docker compose exec agent sh -c 'cat > /app/repo/openspec-agent.json <<EOF
 {
   "features": {
-    "status-dashboard": true
+    "status-dashboard": true,
+    "webhook": true
   },
-  "pollIntervalMs": 120000
+  "pollIntervalMs": 3600000,
+  "webhook": {
+    "smeeUrl": "https://smee.io/your-channel",
+    "webhookSecret": "your-webhook-secret"
+  }
 }
 EOF'
 ```
 
+**Webhook setup**: create a channel at [smee.io](https://smee.io), point your
+GitHub repository's webhook at the channel URL with `content-type:
+application/json` and the same secret, and select only the **Issues** and
+**Issue comments** events. The agent verifies every delivery's
+`X-Hub-Signature-256` signature, authorizes the actor against `MAINTAINERS`,
+and triggers an immediate evidence-gated cycle; deliveries are queued per
+issue, and a newer update cancels an in-flight action for that issue only when
+the session's issue, branch, and head sha all match.
+
+**Secret handling**: `webhook.webhookSecret` is sensitive — keep it out of
+version control. Provide the file via a mounted/overridden copy at deploy time
+if your deployment must not commit it.
+
 A missing or malformed file (unparsable JSON, wrong shape, or an invalid poll
-interval) falls back to defaults — all features on and the configured
-`POLL_INTERVAL` — with a warning logged. The flags layer can never wedge the
-agent.
+interval) falls back to defaults — all features on, the configured
+`POLL_INTERVAL`, and no webhook listener — with a warning logged. The config
+layer can never wedge the agent.
 
 ## Workflow
 

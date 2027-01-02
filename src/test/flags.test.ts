@@ -4,19 +4,20 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  FLAGS_FILENAME,
+  CONFIG_FILENAME,
   FLAGS_OFF_RECHECK_INTERVAL_MS,
+  configPath,
   defaultFlags,
   effectiveWaitMs,
-  flagsPath,
   isFeatureEnabled,
+  isWebhookConfigured,
   loadFlags,
   parseFlags,
 } from "../flags.js";
 
 const DEFAULT_INTERVAL = 60_000;
 
-describe("flags.json loader", () => {
+describe("openspec-agent.json loader", () => {
   let dir: string;
 
   before(() => {
@@ -28,39 +29,40 @@ describe("flags.json loader", () => {
   });
 
   describe("missing file", () => {
-    it("falls back to defaults when flags.json is absent", () => {
+    it("falls back to defaults when openspec-agent.json is absent", () => {
       const empty = mkdtempSync(join(tmpdir(), "flags-empty-"));
       try {
         const flags = loadFlags(empty, DEFAULT_INTERVAL);
         assert.deepStrictEqual(flags, defaultFlags(DEFAULT_INTERVAL));
         assert.strictEqual(flags.pollIntervalMs, DEFAULT_INTERVAL);
         assert.deepStrictEqual(flags.features, {});
+        assert.deepStrictEqual(flags.webhook, {});
       } finally {
         rmSync(empty, { recursive: true, force: true });
       }
     });
 
-    it("flagsPath points at flags.json inside the sessions directory", () => {
-      assert.strictEqual(flagsPath(dir), join(dir, FLAGS_FILENAME));
+    it("configPath points at openspec-agent.json at the repository root", () => {
+      assert.strictEqual(configPath(dir), join(dir, CONFIG_FILENAME));
     });
   });
 
   describe("malformed file", () => {
     it("falls back to defaults when the JSON is unparsable", () => {
-      writeFileSync(flagsPath(dir), "{not json");
+      writeFileSync(configPath(dir), "{not json");
       const flags = loadFlags(dir, DEFAULT_INTERVAL);
       assert.deepStrictEqual(flags, defaultFlags(DEFAULT_INTERVAL));
     });
 
     it("falls back to defaults when the content is not an object", () => {
-      writeFileSync(flagsPath(dir), "[1, 2, 3]");
+      writeFileSync(configPath(dir), "[1, 2, 3]");
       const flags = loadFlags(dir, DEFAULT_INTERVAL);
       assert.strictEqual(flags.pollIntervalMs, DEFAULT_INTERVAL);
     });
 
     it("ignores an invalid pollIntervalMs and keeps the default", () => {
       writeFileSync(
-        flagsPath(dir),
+        configPath(dir),
         JSON.stringify({ pollIntervalMs: -5 })
       );
       const flags = loadFlags(dir, DEFAULT_INTERVAL);
@@ -69,7 +71,7 @@ describe("flags.json loader", () => {
 
     it("ignores non-boolean feature values", () => {
       writeFileSync(
-        flagsPath(dir),
+        configPath(dir),
         JSON.stringify({ features: { dashboard: "yes" } })
       );
       const flags = loadFlags(dir, DEFAULT_INTERVAL);
@@ -80,7 +82,7 @@ describe("flags.json loader", () => {
   describe("well-formed file", () => {
     it("applies feature toggles and poll frequency overrides", () => {
       writeFileSync(
-        flagsPath(dir),
+        configPath(dir),
         JSON.stringify({
           features: { dashboard: false, worker: true },
           pollIntervalMs: 5_000,
@@ -103,6 +105,76 @@ describe("flags.json loader", () => {
         DEFAULT_INTERVAL
       );
       assert.strictEqual(isFeatureEnabled(flags, "dashboard"), false);
+    });
+
+    it("the webhook feature flag defaults to on and can be turned off", () => {
+      const defaults = parseFlags("{}", DEFAULT_INTERVAL);
+      assert.strictEqual(isFeatureEnabled(defaults, "webhook"), true);
+
+      const off = parseFlags(
+        JSON.stringify({ features: { webhook: false } }),
+        DEFAULT_INTERVAL
+      );
+      assert.strictEqual(isFeatureEnabled(off, "webhook"), false);
+    });
+  });
+
+  describe("webhook section", () => {
+    it("parses smeeUrl and webhookSecret", () => {
+      const flags = parseFlags(
+        JSON.stringify({
+          webhook: {
+            smeeUrl: "https://smee.io/abc123",
+            webhookSecret: "s3cret",
+          },
+        }),
+        DEFAULT_INTERVAL
+      );
+      assert.strictEqual(flags.webhook.smeeUrl, "https://smee.io/abc123");
+      assert.strictEqual(flags.webhook.webhookSecret, "s3cret");
+      assert.ok(isWebhookConfigured(flags));
+    });
+
+    it("an absent webhook section means no listener is configured", () => {
+      const flags = parseFlags("{}", DEFAULT_INTERVAL);
+      assert.deepStrictEqual(flags.webhook, {});
+      assert.strictEqual(isWebhookConfigured(flags), false);
+    });
+
+    it("an incomplete webhook section is not configured", () => {
+      const onlyUrl = parseFlags(
+        JSON.stringify({ webhook: { smeeUrl: "https://smee.io/abc" } }),
+        DEFAULT_INTERVAL
+      );
+      assert.strictEqual(onlyUrl.webhook.smeeUrl, "https://smee.io/abc");
+      assert.strictEqual(onlyUrl.webhook.webhookSecret, undefined);
+      assert.strictEqual(isWebhookConfigured(onlyUrl), false);
+
+      const onlySecret = parseFlags(
+        JSON.stringify({ webhook: { webhookSecret: "s3cret" } }),
+        DEFAULT_INTERVAL
+      );
+      assert.strictEqual(onlySecret.webhook.smeeUrl, undefined);
+      assert.strictEqual(isWebhookConfigured(onlySecret), false);
+    });
+
+    it("ignores invalid webhook values with a warning", () => {
+      const flags = parseFlags(
+        JSON.stringify({
+          webhook: { smeeUrl: "", webhookSecret: 42, extra: "x" },
+        }),
+        DEFAULT_INTERVAL
+      );
+      assert.deepStrictEqual(flags.webhook, {});
+      assert.strictEqual(isWebhookConfigured(flags), false);
+    });
+
+    it("ignores a non-object webhook section", () => {
+      const flags = parseFlags(
+        JSON.stringify({ webhook: "https://smee.io/abc" }),
+        DEFAULT_INTERVAL
+      );
+      assert.deepStrictEqual(flags.webhook, {});
     });
   });
 

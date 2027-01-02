@@ -52,7 +52,7 @@ describe("loadConfigFromEnv", () => {
     assert.strictEqual(config.githubOwner, "test");
     assert.strictEqual(config.githubRepo, "repo");
     assert.deepStrictEqual(config.maintainers, ["alice", "bob", "carol"]);
-    assert.strictEqual(config.pollIntervalMs, 60_000);
+    assert.strictEqual(config.pollIntervalMs, 3_600_000);
     assert.strictEqual(config.proxyUrl, "http://proxy:8080");
     assert.strictEqual(config.sessionsDir, ".pi/sessions");
   });

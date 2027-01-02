@@ -98,8 +98,8 @@ GITHUB_REPO=your-repo
 # Comma-separated GitHub usernames allowed to trigger workflows
 MAINTAINERS=alice,bob,carol
 
-# Poll interval in milliseconds (default: 60000)
-POLL_INTERVAL=60000
+# Poll interval in milliseconds (default: 3600000 = 1 hour)
+POLL_INTERVAL=3600000
 
 # LLM provider the proxy injects the API key for
 LLM_API_URL=https://api.anthropic.com
@@ -255,4 +255,4 @@ agent never has direct access to secrets.
 - [Usage Guide](usage.md) — full configuration reference, GitHub setup, and
   troubleshooting
 - [Architecture](architecture.md) — system design and implementation details
-- [flags.json](flags.md) — the polling control surface
+- [openspec-agent.json](flags.md) — the polling and webhook control surface

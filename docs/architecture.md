@@ -197,14 +197,15 @@ Password verification uses a timing-safe comparison (`crypto.timingSafeEqual`) t
 ### Status contract
 
 The server exposes one JSON endpoint, `GET /api/status`, aggregating the state
-files the agent already writes (`evidence.json`, `flags.json`, and per-issue
-session directories) into four fields:
+files the agent already writes (`evidence.json`, the repo-root
+`openspec-agent.json` config, and per-issue session directories) into four
+fields:
 
 - **Last poll time** — the mtime of `evidence.json`, the last-poll signal (the
   agent rewrites the file on every poll)
 - **Current poll interval** — the effective `pollIntervalMs` in force, resolved
-  the same way the agent resolves it: `flags.json` wins when present and valid,
-  otherwise the configured `POLL_INTERVAL` default
+  the same way the agent resolves it: `openspec-agent.json` wins when present
+  and valid, otherwise the configured `POLL_INTERVAL` default
 - **Active issues** — issues carrying agent-side work: an open (unmerged) pull
   request, or a local/remote issue branch, each summarized with its labels, PR
   state (number, state, draft flag, review decision), and branch shas
@@ -215,17 +216,65 @@ A corrupt or missing state file never fails the dashboard: it reports what it
 can see. The static page (`dashboard/public/`) renders the endpoint with
 vanilla JS and no client-side dependencies.
 
-### flags.json: feature and frequency controls
+### openspec-agent.json: feature, frequency, and webhook controls
 
-`flags.json` in the shared sessions directory is the single control surface for
-polling behavior, read by both containers: per-feature enable/disable toggles
-(`features`) and an optional poll frequency override (`pollIntervalMs`, where
-`0` disables polling entirely). A missing or malformed file falls back to
-defaults — all features on and the configured `POLL_INTERVAL` — so the flags
-layer can never wedge the agent. See [flags.json: polling control surface](flags.md)
+`openspec-agent.json` at the repository root is the single control surface for
+agent behavior: per-feature enable/disable toggles (`features`), an optional
+poll frequency override (`pollIntervalMs`, where `0` disables polling
+entirely), and the webhook intake settings (`webhook.smeeUrl`,
+`webhook.webhookSecret`). The polling loop reads it first each cycle, so
+toggles and frequency changes take effect without a restart. A missing or
+malformed file falls back to defaults — all features on, the configured
+`POLL_INTERVAL`, and no webhook listener — so the config layer can never wedge
+the agent. See [openspec-agent.json: polling and webhook control surface](flags.md)
 for the full contract.
 
 > added: [2026.12.19](../CHANGELOG.md#20261219)
+
+### Webhook intake via smee
+
+The agent can receive GitHub webhook events in real time through an optional
+smee-client listener configured from `openspec-agent.json` (`webhook.smeeUrl`,
+`webhook.webhookSecret`). smee connects outbound to a tunnel, so the agent
+needs no inbound port — consistent with the proxy-mediated, credential-isolated
+deployment. Every delivery passes three deterministic gates before any agent
+action:
+
+1. **Signature gate** — `X-Hub-Signature-256` must be a valid HMAC-SHA256 of
+   the raw body computed with the configured secret (timing-safe comparison).
+   Unsigned or mismatched deliveries are rejected and logged, never processed.
+2. **Scope gate** — only issue/comment activity events on the configured
+   repository are accepted; everything else is logged and dropped.
+3. **Actor gate** — the delivery actor must be in `MAINTAINERS`, the same
+   authorization rule the polling path enforces.
+
+Surviving deliveries are first persisted into a **file-based pending folder**
+in the agent store (`<sessionsDir>/webhook-pending/`), one JSON file per
+message carrying a timestamp (for ordering) and a message id (for
+idempotency): on startup the main loop scans the folder and handles every
+pending task oldest first, items are marked processed once their cycle
+completes, and duplicate message ids are skipped — so an interruption never
+loses an update. Deliveries are then scheduled through a **per-issue queue**
+keyed by issue number. Queues are independent: one issue's events never
+block, delay, or cancel another issue's, and the agent never runs concurrent
+manager cycles for the same issue. A valid delivery triggers an immediate
+evidence-gated poll cycle instead of waiting for the next timer.
+
+**Cancellation of in-flight actions** is cooperative and guarded: a newer
+update for an issue cancels the in-flight action for it only when the
+session's issue number, branch (`issue-<number>`), and recorded head sha all
+match current state. If any identifier diverges — the branch moved on, the sha
+changed, or the session belongs to a different issue — cancellation is refused
+and the update queues normally, because a stale sha means the in-flight action
+may have already pushed state the new cycle must account for. Cancellation
+stops the in-flight cycle at its next safe point (never mid-commit), and the
+queued update drives the next cycle.
+
+Webhook failures degrade gracefully: connection errors are logged, the agent
+keeps running on the polling loop, and smee retries on its own. The `webhook`
+feature flag (default on) can disable the listener at runtime.
+
+> added: [2027.01.02](../CHANGELOG.md#20270102)
 
 ## Key Design Decisions
 
@@ -364,10 +413,14 @@ The agent is configured via environment variables:
 - `GITHUB_OWNER`: GitHub repository owner
 - `GITHUB_REPO`: GitHub repository name
 - `MAINTAINERS`: Comma-separated list of maintainer usernames
-- `POLL_INTERVAL`: Polling interval in milliseconds (default: 60000)
+- `POLL_INTERVAL`: Polling interval in milliseconds (default: 3600000 = hourly)
 - `PROXY_URL`: Proxy service endpoint
 - `MODEL_NAME`: Model ID served by the LLM endpoint (required; used by worker sessions)
 - `SMALL_MODEL_NAME`: Smaller model used by the manager session (optional; falls back to `MODEL_NAME`)
+
+Feature flags, the poll frequency override, and the webhook intake settings
+are configured in the repo-root `openspec-agent.json` config file, not via
+environment variables (see [openspec-agent.json](flags.md)).
 
 The Go proxy is configured via environment variables:
 - `PROXY_PORT`: Port to listen on (default: 8080)

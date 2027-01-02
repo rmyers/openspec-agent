@@ -2,59 +2,104 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * flags.json is the single control surface for polling behavior: feature
- * enable/disable toggles and an optional poll frequency override. The file
- * lives in the shared sessions directory so both the dashboard container and
- * the polling agent can read it.
+ * openspec-agent.json is the single control surface for polling and webhook
+ * behavior: feature enable/disable toggles, an optional poll frequency
+ * override, and the webhook intake settings. The file lives at the
+ * repository root so end users can configure the agent by editing the repo.
  *
- * A missing or malformed file falls back to defaults (all features on and the
- * configured poll interval) with a warning — the flags layer can never wedge
- * the agent.
+ * A missing or malformed file falls back to defaults (all features on, the
+ * configured poll interval, no webhook listener) with a warning — the
+ * config layer can never wedge the agent.
  */
+
+export interface WebhookConfig {
+  /** smee tunnel URL the listener connects to; unset means no listener. */
+  smeeUrl?: string;
+  /** Shared secret used to validate X-Hub-Signature-256 deliveries. */
+  webhookSecret?: string;
+}
 
 export interface PollingFlags {
   /** Feature toggles; a feature not listed here is enabled. */
   features: Record<string, boolean>;
   /** Effective poll frequency in milliseconds; 0 disables polling entirely. */
   pollIntervalMs: number;
+  /** Webhook intake settings; empty means no listener is configured. */
+  webhook: WebhookConfig;
 }
 
-export const FLAGS_FILENAME = "flags.json";
+export const CONFIG_FILENAME = "openspec-agent.json";
 
-// When flags.json turns polling off (pollIntervalMs: 0), the loop stays alive
+// When the config turns polling off (pollIntervalMs: 0), the loop stays alive
 // and re-reads the file on this fixed interval instead of spinning.
 export const FLAGS_OFF_RECHECK_INTERVAL_MS = 30_000;
 
-/** Path of the flags file inside a sessions directory. */
-export function flagsPath(sessionsDir: string): string {
-  return join(sessionsDir, FLAGS_FILENAME);
+/** Path of the config file at the repository root. */
+export function configPath(repoPath: string): string {
+  return join(repoPath, CONFIG_FILENAME);
 }
 
-/** Default flags: all features on, the given poll interval. */
+/** Default config: all features on, the given poll interval, no webhook. */
 export function defaultFlags(defaultPollIntervalMs: number): PollingFlags {
-  return { features: {}, pollIntervalMs: defaultPollIntervalMs };
+  return { features: {}, pollIntervalMs: defaultPollIntervalMs, webhook: {} };
 }
 
 function warn(message: string): void {
   console.error(`Warning: ${message}`);
 }
 
+function parseWebhookSection(
+  value: unknown
+): WebhookConfig {
+  const webhook: WebhookConfig = {};
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    warn(`${CONFIG_FILENAME}: "webhook" must be an object; ignoring it`);
+    return webhook;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key !== "smeeUrl" && key !== "webhookSecret") {
+      warn(`${CONFIG_FILENAME}: ignoring unknown key "webhook.${key}"`);
+    }
+  }
+  if (record.smeeUrl !== undefined) {
+    if (typeof record.smeeUrl !== "string" || record.smeeUrl.trim() === "") {
+      warn(
+        `${CONFIG_FILENAME}: "webhook.smeeUrl" must be a non-empty string; ignoring it`
+      );
+    } else {
+      webhook.smeeUrl = record.smeeUrl.trim();
+    }
+  }
+  if (record.webhookSecret !== undefined) {
+    if (typeof record.webhookSecret !== "string" || record.webhookSecret === "") {
+      warn(
+        `${CONFIG_FILENAME}: "webhook.webhookSecret" must be a non-empty string; ignoring it`
+      );
+    } else {
+      webhook.webhookSecret = record.webhookSecret;
+    }
+  }
+  return webhook;
+}
+
 /**
- * Parse and validate flags.json content. Malformed content (unparsable JSON,
- * unknown keys, non-boolean feature values, or a negative/invalid poll
- * interval) falls back to defaults with a warning.
+ * Parse and validate openspec-agent.json content. Malformed content
+ * (unparsable JSON, unknown keys, non-boolean feature values, a negative or
+ * invalid poll interval, or invalid webhook settings) falls back to defaults
+ * or is ignored per-key with a warning.
  */
 export function parseFlags(raw: string, defaultPollIntervalMs: number): PollingFlags {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    warn(`${FLAGS_FILENAME} is not valid JSON; using default flags`);
+    warn(`${CONFIG_FILENAME} is not valid JSON; using default flags`);
     return defaultFlags(defaultPollIntervalMs);
   }
 
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    warn(`${FLAGS_FILENAME} is not a JSON object; using default flags`);
+    warn(`${CONFIG_FILENAME} is not a JSON object; using default flags`);
     return defaultFlags(defaultPollIntervalMs);
   }
 
@@ -62,10 +107,10 @@ export function parseFlags(raw: string, defaultPollIntervalMs: number): PollingF
   const flags = defaultFlags(defaultPollIntervalMs);
 
   for (const key of Object.keys(record)) {
-    if (key === "features" || key === "pollIntervalMs") {
+    if (key === "features" || key === "pollIntervalMs" || key === "webhook") {
       continue;
     }
-    warn(`${FLAGS_FILENAME}: ignoring unknown key "${key}"`);
+    warn(`${CONFIG_FILENAME}: ignoring unknown key "${key}"`);
   }
 
   if (record.features !== undefined) {
@@ -74,12 +119,12 @@ export function parseFlags(raw: string, defaultPollIntervalMs: number): PollingF
       record.features === null ||
       Array.isArray(record.features)
     ) {
-      warn(`${FLAGS_FILENAME}: "features" must be an object; ignoring it`);
+      warn(`${CONFIG_FILENAME}: "features" must be an object; ignoring it`);
     } else {
       const features: Record<string, boolean> = {};
       for (const [name, value] of Object.entries(record.features as Record<string, unknown>)) {
         if (typeof value !== "boolean") {
-          warn(`${FLAGS_FILENAME}: feature "${name}" must be a boolean; ignoring it`);
+          warn(`${CONFIG_FILENAME}: feature "${name}" must be a boolean; ignoring it`);
           continue;
         }
         features[name] = value;
@@ -94,10 +139,14 @@ export function parseFlags(raw: string, defaultPollIntervalMs: number): PollingF
       !Number.isInteger(record.pollIntervalMs) ||
       record.pollIntervalMs < 0
     ) {
-      warn(`${FLAGS_FILENAME}: "pollIntervalMs" must be a non-negative integer; ignoring it`);
+      warn(`${CONFIG_FILENAME}: "pollIntervalMs" must be a non-negative integer; ignoring it`);
     } else {
       flags.pollIntervalMs = record.pollIntervalMs;
     }
+  }
+
+  if (record.webhook !== undefined) {
+    flags.webhook = parseWebhookSection(record.webhook);
   }
 
   return flags;
@@ -112,9 +161,18 @@ export function isFeatureEnabled(flags: PollingFlags, feature: string): boolean 
 }
 
 /**
+ * Returns whether the webhook listener can start: both `webhook.smeeUrl` and
+ * `webhook.webhookSecret` must be present. An absent or incomplete webhook
+ * section means the agent runs on polling alone.
+ */
+export function isWebhookConfigured(flags: PollingFlags): boolean {
+  return Boolean(flags.webhook.smeeUrl) && Boolean(flags.webhook.webhookSecret);
+}
+
+/**
  * Returns the milliseconds the polling loop should wait before its next cycle.
- * A poll interval of 0 means polling is off; the loop then re-checks the flags
- * file on a small fixed interval so it never spins.
+ * A poll interval of 0 means polling is off; the loop then re-checks the
+ * config file on a small fixed interval so it never spins.
  */
 export function effectiveWaitMs(flags: PollingFlags): number {
   return flags.pollIntervalMs > 0
@@ -123,19 +181,19 @@ export function effectiveWaitMs(flags: PollingFlags): number {
 }
 
 /**
- * Read flags.json from the given sessions directory. A missing or malformed
+ * Read openspec-agent.json from the repository root. A missing or malformed
  * file falls back to defaults with a warning.
  */
-export function loadFlags(sessionsDir: string, defaultPollIntervalMs: number): PollingFlags {
-  const path = flagsPath(sessionsDir);
+export function loadFlags(repoPath: string, defaultPollIntervalMs: number): PollingFlags {
+  const path = configPath(repoPath);
   if (!existsSync(path)) {
-    warn(`${FLAGS_FILENAME} not found at ${path}; using default flags`);
+    warn(`${CONFIG_FILENAME} not found at ${path}; using default flags`);
     return defaultFlags(defaultPollIntervalMs);
   }
   try {
     return parseFlags(readFileSync(path, "utf8"), defaultPollIntervalMs);
   } catch (err) {
-    warn(`Could not read ${FLAGS_FILENAME}: ${err instanceof Error ? err.message : err}`);
+    warn(`Could not read ${CONFIG_FILENAME}: ${err instanceof Error ? err.message : err}`);
     return defaultFlags(defaultPollIntervalMs);
   }
 }

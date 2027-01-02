@@ -8,7 +8,7 @@ services:
       - GITHUB_OWNER=${GITHUB_OWNER}
       - GITHUB_REPO=${GITHUB_REPO}
       - MAINTAINERS=${MAINTAINERS}
-      - POLL_INTERVAL=${POLL_INTERVAL:-60000}
+      - POLL_INTERVAL=${POLL_INTERVAL:-3600000}
       - PROXY_URL=http://proxy:8080
       # Non-secret placeholder: gh refuses to run without a token, but never
       # sends it to non-github.com hosts. The proxy injects the real one.
@@ -40,7 +40,8 @@ services:
     container_name: openspec-dashboard
     environment:
       - SESSIONS_DIR=/app/.pi/sessions
-      - POLL_INTERVAL=${POLL_INTERVAL:-60000}
+      - REPO_PATH=/app/repo
+      - POLL_INTERVAL=${POLL_INTERVAL:-3600000}
       - DASHBOARD_PORT=3001
       - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD}
     ports:
@@ -49,6 +50,8 @@ services:
     volumes:
       # Read-only: the dashboard is a pure reader of the agent's session state.
       - pi-sessions:/app/.pi/sessions:ro
+      # Read-only: the dashboard reads the repo-root openspec-agent.json config.
+      - repo-data:/app/repo:ro
     networks:
       - openspec-network
     restart: unless-stopped

@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 This project uses [Calendar Versioning](https://calver.org) (`YYYY.MM.DD`). The application is built through OpenSpec changes: each change is a proposal, an implementation, and an archived record of how the app was built. Every version below corresponds to one or more OpenSpec changes, linked to their archived artifacts, and documentation sections cite the version in which a feature was introduced so it can be traced back here.
 
+## [2027.01.02]
+
+### Added
+
+- **Webhook support with smee** — an optional smee-client listener (configured from the repo-root `openspec-agent.json` config file, no new environment variables) receives GitHub webhook events in real time over an outbound tunnel; every delivery passes three deterministic gates — `X-Hub-Signature-256` HMAC validation (timing-safe), event/repository scope filtering, and maintainer-actor authorization — before it is enqueued into a per-issue queue; valid deliveries trigger immediate evidence-gated poll cycles instead of waiting for the next timer, and a newer update cancels an in-flight action for an issue only when the session's issue number, branch, and head sha all match current state (guarded, cooperative cancellation); webhook failures degrade gracefully to polling; the built-in `webhook` feature flag (default on) gates the listener at runtime — [change](openspec/changes/2027-01-02-webhook-support-with-smee/)
+
+### Changed
+
+- **Config file renamed and moved to the repository root** — `flags.json` in the sessions directory is replaced by `openspec-agent.json` at the repo root (schema renamed to `openspec-agent.schema.json` and extended with a `webhook` section: `smeeUrl`, `webhookSecret`), so end users can set feature flags, poll frequency, and webhook settings by editing the repo; the dashboard reads the repo-root file (read-only); the old sessions-directory file is ignored if present — [change](openspec/changes/2027-01-02-webhook-support-with-smee/)
+- **Polling posture reduced to hourly** — the GraphQL poll loop drops from every 60s to a poll at startup plus a configurable hourly reconciliation (`POLL_INTERVAL` default 3600000), so polling becomes a safety net behind real-time webhook wake-ups — [change](openspec/changes/2027-01-02-webhook-support-with-smee/)
+
 ## [2026.12.30]
 
 ### Added
