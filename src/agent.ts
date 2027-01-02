@@ -286,14 +286,13 @@ export class Agent {
   }
 
   // syncWebhookListener starts the smee listener when the environment
-  // configures it (WEBHOOK_SMEE_URL / WEBHOOK_SECRET) and the `webhook`
-  // feature flag is on, and stops it when either turns off. The listener is
-  // re-evaluated every cycle so flag toggles apply without a restart.
-  // Connection failures are logged inside the listener and never crash the
-  // agent: polling keeps running.
+  // configures it (WEBHOOK_SMEE_URL / WEBHOOK_SECRET, read once at startup)
+  // and the `webhook` feature flag is on, and stops it when either turns
+  // off. The listener is re-evaluated every cycle so flag toggles apply
+  // without a restart. Connection failures are logged inside the listener
+  // and never crash the agent: polling keeps running.
   private async syncWebhookListener(flags: PollingFlags): Promise<void> {
-    const smeeUrl = process.env.WEBHOOK_SMEE_URL?.trim();
-    const webhookSecret = process.env.WEBHOOK_SECRET;
+    const { webhookSmeeUrl: smeeUrl, webhookSecret } = this.config;
     const desired =
       Boolean(smeeUrl) &&
       Boolean(webhookSecret) &&

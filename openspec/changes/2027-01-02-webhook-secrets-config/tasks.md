@@ -10,7 +10,7 @@
 
 ## 2. Webhook configuration from the environment
 
-- [ ] 2.1 Read `WEBHOOK_SMEE_URL` and `WEBHOOK_SECRET` at startup
+- [x] 2.1 Read `WEBHOOK_SMEE_URL` and `WEBHOOK_SECRET` at startup
   (`src/config.ts`), replace `isWebhookConfigured` with an
   environment-based check, and wire the values into the listener in
   `src/agent.ts` (start/stop still keyed off the per-cycle `webhook`

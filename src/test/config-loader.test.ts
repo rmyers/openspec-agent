@@ -207,4 +207,49 @@ describe("loadConfigFromEnv", () => {
       console.warn = originalWarn;
     }
   });
+
+  it("should leave webhook settings undefined when the env vars are unset", () => {
+    const env = {
+      GITHUB_OWNER: "test",
+      GITHUB_REPO: "repo",
+      MAINTAINERS: "alice",
+    } as NodeJS.ProcessEnv;
+
+    const config = loadConfigFromEnv(env);
+
+    assert.strictEqual(config.webhookSmeeUrl, undefined);
+    assert.strictEqual(config.webhookSecret, undefined);
+  });
+
+  it("should parse WEBHOOK_SMEE_URL and WEBHOOK_SECRET when set", () => {
+    const env = {
+      GITHUB_OWNER: "test",
+      GITHUB_REPO: "repo",
+      MAINTAINERS: "alice",
+      WEBHOOK_SMEE_URL: " https://smee.io/abc123 ",
+      WEBHOOK_SECRET: "s3cret",
+    } as NodeJS.ProcessEnv;
+
+    const config = loadConfigFromEnv(env);
+
+    // The URL is trimmed; the secret is used byte-for-byte for HMAC
+    // validation, so surrounding whitespace is preserved.
+    assert.strictEqual(config.webhookSmeeUrl, "https://smee.io/abc123");
+    assert.strictEqual(config.webhookSecret, "s3cret");
+  });
+
+  it("should treat empty webhook env vars as unset", () => {
+    const env = {
+      GITHUB_OWNER: "test",
+      GITHUB_REPO: "repo",
+      MAINTAINERS: "alice",
+      WEBHOOK_SMEE_URL: "   ",
+      WEBHOOK_SECRET: "",
+    } as NodeJS.ProcessEnv;
+
+    const config = loadConfigFromEnv(env);
+
+    assert.strictEqual(config.webhookSmeeUrl, undefined);
+    assert.strictEqual(config.webhookSecret, undefined);
+  });
 });
