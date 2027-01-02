@@ -49,7 +49,7 @@
 
 ## 6. Documentation
 
-- [ ] 6.1 Update `docs/architecture.md` (webhook intake, queues, cancellation,
+- [x] 6.1 Update `docs/architecture.md` (webhook intake, queues, cancellation,
   revised polling posture), `docs/usage.md` and `docs/getting-started.md`
   (repo-root `openspec-agent.json`, smee setup, secret handling), and `docs/flags.md`
   (webhook section and flag); update `CHANGELOG.md`
