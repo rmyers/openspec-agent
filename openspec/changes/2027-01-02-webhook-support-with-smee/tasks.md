@@ -56,7 +56,7 @@
 
 ## 7. Verification
 
-- [ ] 7.1 Run `npm run build && npm run lint && npm run typecheck && npm test`
+- [x] 7.1 Run `npm run build && npm run lint && npm run typecheck && npm test`
   and `openspec validate 2027-01-02-webhook-support-with-smee --strict`;
   verify all pass
 
