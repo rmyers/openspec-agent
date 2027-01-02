@@ -13,7 +13,7 @@
 
 ## 2. Webhook intake module
 
-- [ ] 2.1 Implement `src/webhook.ts`: an smee-client listener that connects to
+- [x] 2.1 Implement `src/webhook.ts`: an smee-client listener that connects to
   `webhook.smeeUrl`, validates every delivery's `X-Hub-Signature-256`
   HMAC-SHA256 against `webhook.webhookSecret` (timing-safe comparison; reject
   and log unsigned or mismatched deliveries), filters to the configured
